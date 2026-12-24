@@ -479,7 +479,7 @@ pub struct StudioApp {
     photoreal_rig: Option<PhotorealPortraitRig>,
     photoreal_hybrid_mode: bool,
     last_neural_ref: Option<(u32, u32, Vec<u8>)>,
-    cached_rigged_3dgs: Option<(usize, u32, RiggedGaussianAvatar)>,
+    cached_rigged_3dgs: Option<(u64, RiggedGaussianAvatar)>,
     uks: UksStore,
     uks_query_draft: String,
     uks_teach_subject: String,
@@ -925,6 +925,9 @@ impl StudioApp {
             .pick_file()
         {
             self.neural_portrait_path = Some(path.clone());
+            self.photoreal_rig = PhotorealPortraitRig::from_image_path(&path).ok();
+            self.last_neural_ref = None;
+            self.neural_frame_tex = None;
             self.neural_status = format!(
                 "Portrait set: {}",
                 path.file_name().unwrap_or_default().to_string_lossy()
@@ -942,6 +945,7 @@ impl StudioApp {
         self.neural_portrait_path = Some(path.clone());
         self.photoreal_rig = PhotorealPortraitRig::from_image_path(&path).ok();
         self.last_neural_ref = None;
+        self.neural_frame_tex = None;
         self.neural_status = format!("Active studio persona: {label} (60 FPS Hybrid ready).");
         self.status_message = self.neural_status.clone();
         if let Some(d) = &mut self.neural_daemon
@@ -4345,6 +4349,13 @@ impl StudioApp {
                         .color(Color32::from_rgb(142, 224, 174)),
                     );
                 }
+                if !self.uks_last_context_note.is_empty() {
+                    ui.label(
+                        RichText::new(&self.uks_last_context_note)
+                            .size(10.0)
+                            .color(Color32::from_rgb(138, 212, 245)),
+                    );
+                }
                 ui.checkbox(&mut self.mind.auto_speak_replies, "Auto-speak replies");
                 ui.separator();
 
@@ -5208,13 +5219,15 @@ impl StudioApp {
                 .resizable(false)
                 .show(ctx, |ui| {
                     ui.label(RichText::new("OpenAvatarStudio v0.3.0").strong());
-                    ui.label("Clean-room 163-bone skeletal human & LivePortrait CUDA neural video studio.");
+                    ui.label("Clean-room 163-bone skeletal human, 60 FPS Hybrid Portrait & LivePortrait CUDA studio.");
                     ui.label("License: MIT OR Apache-2.0");
                     ui.separator();
                     ui.label("Controls:");
-                    ui.label("• Drag on the 3D stage to orbit yaw/pitch");
+                    ui.label("• Drag on the stage to orbit yaw/pitch (steers head in Hybrid Portrait mode)");
                     ui.label("• Scroll wheel on the stage to zoom");
                     ui.label("• Home resets camera and head pose");
+                    ui.label("• Ctrl+, opens Settings (Plugins, HCEP, Anatomy, Knowledge / UKS, AI & Voice)");
+                    ui.label("• Ctrl+K toggles Live Chat & Studio Copilot Drawer");
                     ui.label("• Detach toggles compact preview stage");
                     ui.separator();
                     if ui.button("Close").clicked() {
@@ -5425,6 +5438,10 @@ impl eframe::App for StudioApp {
                         [pose.gaze_offset_x, pose.gaze_offset_y],
                         self.enable_prosody,
                     );
+                    let drag_yaw_deg = (self.camera.yaw - 0.16).to_degrees() * 0.55;
+                    let drag_pitch_deg = -(self.camera.pitch - (-0.04)).to_degrees() * 0.55;
+                    params.yaw_deg = (params.yaw_deg + drag_yaw_deg).clamp(-22.0, 22.0);
+                    params.pitch_deg = (params.pitch_deg + drag_pitch_deg).clamp(-16.0, 16.0);
                     if let Some(po) = &self.last_plugin_output {
                         params.yaw_deg = (params.yaw_deg + po.head_yaw_rad.to_degrees() * 0.85).clamp(-22.0, 22.0);
                         params.pitch_deg = (params.pitch_deg + po.head_pitch_rad.to_degrees() * 0.85).clamp(-16.0, 16.0);
@@ -5476,7 +5493,8 @@ impl eframe::App for StudioApp {
                             dh = rect.height();
                             dw = dh * aspect;
                         }
-                        let dst = egui::Rect::from_center_size(rect.center(), Vec2::new(dw, dh));
+                        let zoom = self.camera.zoom.clamp(0.75, 1.45);
+                        let dst = egui::Rect::from_center_size(rect.center(), Vec2::new(dw * zoom, dh * zoom));
                         painter.image(
                             tex.id(),
                             dst,
@@ -5514,11 +5532,53 @@ impl eframe::App for StudioApp {
                                 }
                             };
                             let skin_albedo = self.photo_textures.as_ref().map(|p| &p.uv_albedo);
-                            let cache_key = (pbr_scene.submeshes.len(), self.splat_max_count as u32);
+                            let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+                            let mut mix = |bytes: &[u8]| {
+                                for &b in bytes {
+                                    h ^= b as u64;
+                                    h = h.wrapping_mul(0x0100_0000_01b3);
+                                }
+                            };
+                            mix(&pbr_scene.submeshes.len().to_le_bytes());
+                            mix(&pbr_scene.triangle_count().to_le_bytes());
+                            mix(&(self.splat_max_count as u64).to_le_bytes());
+                            mix(&self.preset.appearance.skin_rgb);
+                            mix(&self.preset.appearance.eye_rgb);
+                            mix(&self.preset.appearance.lip_rgb);
+                            mix(&self.preset.appearance.brow_rgb);
+                            mix(&[
+                                self.preset.props.hair_style as u8,
+                                self.preset.props.eyewear as u8,
+                                self.preset.props.headwear as u8,
+                                self.preset.props.facial_hair as u8,
+                            ]);
+                            mix(&self.preset.props.hair_rgb);
+                            mix(&self.preset.props.eyewear_rgb);
+                            mix(&self.preset.props.headwear_rgb);
+                            if let Some(lift) = &self.neural_lift {
+                                mix(&[1u8]);
+                                mix(&lift.cc0_albedo.id.to_le_bytes());
+                            } else {
+                                mix(&[0u8]);
+                            }
+                            if let Some(pt) = &self.photo_textures {
+                                mix(&[1u8]);
+                                let px = &pt.uv_albedo.pixels;
+                                mix(&px.len().to_le_bytes());
+                                if !px.is_empty() {
+                                    let mid = px.len() / 2;
+                                    mix(&px[..px.len().min(32)]);
+                                    mix(&px[mid..px.len().min(mid + 32)]);
+                                    mix(&px[px.len().saturating_sub(32)..]);
+                                }
+                            } else {
+                                mix(&[0u8]);
+                            }
+                            let cache_key = h;
                             let need_rebind = self
                                 .cached_rigged_3dgs
                                 .as_ref()
-                                .is_none_or(|(k0, k1, _)| (*k0, *k1) != cache_key);
+                                .is_none_or(|(k, _)| *k != cache_key);
                             if need_rebind {
                                 let rig3d = RiggedGaussianAvatar::bind_from_canonical_scene(
                                     &pbr_scene,
@@ -5526,9 +5586,9 @@ impl eframe::App for StudioApp {
                                     Some(eye_tex.as_ref()),
                                     self.splat_max_count,
                                 );
-                                self.cached_rigged_3dgs = Some((cache_key.0, cache_key.1, rig3d));
+                                self.cached_rigged_3dgs = Some((cache_key, rig3d));
                             }
-                            if let Some((_, _, rig3d)) = &self.cached_rigged_3dgs {
+                            if let Some((_, rig3d)) = &self.cached_rigged_3dgs {
                                 Arc::new(rig3d.deform_to_posed_scene(
                                     &pbr_scene,
                                     weights.get(ArkBlendshape::JawOpen),

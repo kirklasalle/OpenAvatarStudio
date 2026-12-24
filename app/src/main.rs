@@ -1346,8 +1346,12 @@ fn main() -> ExitCode {
                 println!("                                                       --anatomy-solid, --anatomy-layers body,skull,brain,muscles|all,");
                 println!("                                                       --anatomy-cut whole|left|right|top|bottom|lens, --cut-pos F,");
                 println!("                                                       --skin-opacity F, --skeleton-opacity F, --glow F,");
-                println!("                                                       --glow-color R,G,B, --rot P,Y,R, --rig-wireframe, --splat, --procedural,");
+                println!("                                                       --glow-color R,G,B, --rot P,Y,R, --yaw DEG, --pitch DEG, --zoom F,");
+                println!("                                                       --rig-wireframe, --splat, --procedural,");
                 println!("                                                       --plugin-off, --plugin-preset ID, --plugin-set K=V, --plugin-time SEC)");
+                println!("  open-avatar-studio --portrait-test OUT.png           Render 60 FPS studio portrait (--persona krista|elena|marcus, --talk, --blink)");
+                println!("  open-avatar-studio --uks-status                      Verify Unified Knowledge Store (UKS) & Law 9 HMAC ledger");
+                println!("  open-avatar-studio --uks-query QUERY                 Recall UKS concepts/inheritance & preview HCEP gaze intent");
                 println!("  open-avatar-studio --direct-script STR [--out JSON]  Choreograph multi-beat timeline (--fps 25)");
                 println!("  open-avatar-studio --render-video IMG OUT.mp4        LivePortrait CUDA H.264/AAC (--script, --direct-script, --wav, --save-frames)");
                 println!("  open-avatar-studio --print-default                   Print default .oas.json preset");

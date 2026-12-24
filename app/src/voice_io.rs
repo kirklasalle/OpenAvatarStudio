@@ -557,6 +557,9 @@ fn find_voice_binary(env_var: &str, names: &[&str]) -> Option<PathBuf> {
         && let Some(parent) = exe.parent()
     {
         roots.push(parent.join("runtime").join("voice"));
+        if let Some(app_root) = parent.parent().and_then(Path::parent) {
+            roots.push(app_root.join("runtime").join("voice"));
+        }
     }
     if let Some(local) = std::env::var_os("LOCALAPPDATA") {
         roots.push(PathBuf::from(local).join("OpenAvatarStudio").join("runtime").join("voice"));

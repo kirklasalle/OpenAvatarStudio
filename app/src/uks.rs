@@ -467,12 +467,28 @@ pub fn find_core_knowledge_pack() -> Option<PathBuf> {
 }
 
 pub fn default_uks_store_path() -> PathBuf {
-    let base = if Path::new("app").is_dir() && Path::new("app/Cargo.toml").exists() {
-        PathBuf::from("app/data")
-    } else {
-        PathBuf::from("data")
-    };
-    base.join("oas_uks.json")
+    if let Some(env_p) = std::env::var_os("OAS_UKS_PATH") {
+        return PathBuf::from(env_p);
+    }
+    if Path::new("app").is_dir() && Path::new("app/Cargo.toml").exists() {
+        return PathBuf::from("app/data/oas_uks.json");
+    }
+    if Path::new("Cargo.toml").is_file() {
+        return PathBuf::from("data/oas_uks.json");
+    }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(app_root) = exe.parent().and_then(Path::parent).and_then(Path::parent)
+        && app_root.join("Cargo.toml").is_file()
+    {
+        return app_root.join("data/oas_uks.json");
+    }
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        return PathBuf::from(local)
+            .join("OpenAvatarStudio")
+            .join("data")
+            .join("oas_uks.json");
+    }
+    PathBuf::from("data/oas_uks.json")
 }
 
 impl UksStore {

@@ -99,6 +99,9 @@ pub fn find_llama_server_binary() -> Option<PathBuf> {
         && let Some(parent) = exe.parent()
     {
         candidates.push(parent.join("runtime").join("llama").join(exe_name));
+        if let Some(app_root) = parent.parent().and_then(Path::parent) {
+            candidates.push(app_root.join("runtime").join("llama").join(exe_name));
+        }
     }
     if let Some(local) = std::env::var_os("LOCALAPPDATA") {
         candidates.push(
