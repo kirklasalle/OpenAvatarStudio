@@ -768,9 +768,25 @@ fn main() -> ExitCode {
                 let show_skeleton = args.iter().any(|a| a == "--skeleton");
                 let anat_solid = args.iter().any(|a| a == "--anatomy-solid");
                 let full_body = args.iter().any(|a| a == "--full-body");
-                let conform = args.iter().any(|a| a == "--conform");
+                let no_conform = args.iter().any(|a| a == "--no-conform");
+                let conform = !no_conform;
                 let rig_wireframe = args.iter().any(|a| a == "--rig-wireframe");
                 let use_procedural = args.iter().any(|a| a == "--procedural");
+                let yaw_deg_arg = args
+                    .iter()
+                    .position(|a| a == "--yaw")
+                    .and_then(|i| args.get(i + 1))
+                    .and_then(|s| s.parse::<f32>().ok());
+                let pitch_deg_arg = args
+                    .iter()
+                    .position(|a| a == "--pitch")
+                    .and_then(|i| args.get(i + 1))
+                    .and_then(|s| s.parse::<f32>().ok());
+                let zoom_arg = args
+                    .iter()
+                    .position(|a| a == "--zoom")
+                    .and_then(|i| args.get(i + 1))
+                    .and_then(|s| s.parse::<f32>().ok());
                 let layers_arg = args
                     .iter()
                     .position(|a| a == "--anatomy-layers")
@@ -930,7 +946,6 @@ fn main() -> ExitCode {
                     || glow_arg.is_some()
                     || glow_color_arg.is_some()
                     || rot_arg.is_some()
-                    || conform
                 {
                     anat_settings.enabled = true;
                 }
@@ -1056,7 +1071,15 @@ fn main() -> ExitCode {
                 if let Some(po) = &plugin_out {
                     weights.apply_gaze_plugin_output(po);
                 }
-                let anat_pack = if anat_settings.enabled || metrics_json_arg.is_some() { get_global_anatomy_pack() } else { None };
+                let anat_pack = if anat_settings.enabled
+                    || anat_settings.conform_avatar_to_skeleton
+                    || anat_settings.full_body_view
+                    || metrics_json_arg.is_some()
+                {
+                    get_global_anatomy_pack()
+                } else {
+                    None
+                };
                 let (pbr, bone_segs, anat_frame) = if !use_procedural
                     && let Some(rig) = get_global_cc0_rig()
                 {
@@ -1114,8 +1137,18 @@ fn main() -> ExitCode {
                 } else {
                     None
                 };
+                let mut cam = Camera::default();
+                if let Some(yd) = yaw_deg_arg {
+                    cam.yaw = yd.to_radians();
+                }
+                if let Some(pd) = pitch_deg_arg {
+                    cam.pitch = pd.to_radians();
+                }
+                if let Some(zm) = zoom_arg {
+                    cam.zoom = zm.clamp(0.45, 2.5);
+                }
                 match render_avatar_headless_png(
-                    Path::new(out_png), 1024, 1024, &pbr, &preset.appearance, &Camera::default(), &weights,
+                    Path::new(out_png), 1024, 1024, &pbr, &preset.appearance, &cam, &weights,
                     1024, backend, splat_cloud.as_ref(), 1.0, photo_tex.as_ref(), 1.0,
                     bone_segs.as_deref(),
                     anat_frame.as_ref(),

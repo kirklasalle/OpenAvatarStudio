@@ -143,11 +143,11 @@ fn sample_shadow_pcf(shadow_coord: vec4<f32>) -> f32 {
 fn preintegrated_skin_sss(ndotl: f32, curvature: f32, sss_amt: f32) -> vec3<f32> {
     let wrap = 0.32 * sss_amt;
     let diff = clamp((ndotl + wrap) / (1.0 + wrap), 0.0, 1.0);
-    // Warm crimson-amber hemoglobin bleed along the light terminator
+    // Balanced crimson-amber hemoglobin bleed along the light terminator (prevents orange burn)
     let bell = exp(-pow((ndotl - 0.08) * (3.2 - sss_amt * 1.1), 2.0));
-    let bleed_r = bell * (0.34 + curvature * 0.42) * sss_amt;
-    let bleed_g = bell * (0.10 + curvature * 0.14) * sss_amt;
-    let bleed_b = bell * (0.04 + curvature * 0.05) * sss_amt;
+    let bleed_r = bell * (0.15 + curvature * 0.20) * sss_amt;
+    let bleed_g = bell * (0.06 + curvature * 0.08) * sss_amt;
+    let bleed_b = bell * (0.03 + curvature * 0.04) * sss_amt;
     let r = clamp(diff + bleed_r, 0.0, 1.0);
     let gr = clamp(pow(diff, 1.06) + bleed_g, 0.0, 1.0);
     let b = clamp(pow(diff, 1.18) + bleed_b, 0.0, 1.0);
@@ -307,14 +307,15 @@ fn fs_main(in: VertexOut, @builtin(front_facing) front_facing: bool) -> @locatio
             * mix(vec3<f32>(0.975, 0.985, 1.010), vec3<f32>(1.028, 0.988, 0.980), mottle_c);
         let base_lin = select(
             mix(tex_albedo.rgb, mat.base_color.rgb, lip_mask * 0.85),
-            mix(blush_col, blush_col * vec3<f32>(1.16, 0.74, 0.74), lip_mask * 0.48),
+            mix(blush_col, blush_col * vec3<f32>(1.05, 0.76, 0.78), lip_mask * 0.42),
             is_scanned,
         ) * dermal_tint;
         // Facial-zone sebum & roughness breakup (oilier T-zone, velvety cheeks, moist lips).
         let t_zone = exp(-pow((in.world_pos.x - eye_mid.x) / 0.22, 2.0))
             * smoothstep(eye_mid.y - 0.55, eye_mid.y + 0.55, in.world_pos.y);
         let rough_break = (vnoise2(in.uv * 110.0) - 0.5) * 0.08;
-        let ao_map = mix(1.0, tex_orm.r, 0.55) * mix(0.65, 1.0, in.color.a) * mix(0.68, 1.0, in.color.g);
+        let hairline_ao = select(1.0, 1.0 - 0.18 * smoothstep(eye_mid.y + 0.36, eye_mid.y + 0.58, in.world_pos.y), is_scanned);
+        let ao_map = mix(1.0, tex_orm.r, 0.55) * mix(0.65, 1.0, in.color.a) * mix(0.68, 1.0, in.color.g) * hairline_ao;
         let rough_map = clamp(
             mix(tex_orm.g + rough_break - t_zone * 0.09, 0.22, lip_mask * 0.76),
             0.16,
@@ -416,15 +417,26 @@ fn fs_main(in: VertexOut, @builtin(front_facing) front_facing: bool) -> @locatio
             );
         }
         let sampled_eye = textureSampleLevel(t_albedo, s_mat, sample_uv, 0.0).rgb;
-        let eye_lin = select(
-            pow(sampled_eye, vec3<f32>(1.12)),
-            pow(sampled_eye, vec3<f32>(1.28)) * mat.base_color.rgb * 0.88,
-            is_scanned_eye,
-        );
+        var eye_lin = pow(sampled_eye, vec3<f32>(1.12));
+        if is_scanned_eye {
+            // CC0 eye_*.png is a dual-eye atlas (centers at ~(0.29,0.71) & ~(0.71,0.29)) that already
+            // contains a painted dark limbal ring, optical black pupil & vascular sclera.
+            // Gently shift overly mint-cyan iris texels toward natural deep steel-blue while leaving
+            // the pupil, limbal ring, and sclera 100% untouched.
+            let cyan_excess = clamp((sampled_eye.g + sampled_eye.b) * 0.5 - sampled_eye.r * 1.12, 0.0, 1.0);
+            let iris_w = smoothstep(0.04, 0.22, cyan_excess);
+            let natural_sample = mix(
+                sampled_eye,
+                sampled_eye * vec3<f32>(0.90, 0.68, 0.92),
+                iris_w * 0.72,
+            );
+            eye_lin = pow(natural_sample, vec3<f32>(1.28)) * mat.base_color.rgb * 0.88;
+        }
         let ndotl_s = clamp(dot(N_raw, L) * 0.58 + 0.42, 0.0, 1.0);
         // Subtle iris internal caustic glow on the side opposite the key light.
-        let iris_ctr = select(vec2<f32>(0.25, 0.50), vec2<f32>(0.50, 0.50), is_scanned_eye);
-        let caustic = select(0.0, pow(clamp(dot(-L.xy, (in.uv - iris_ctr) * 4.0), 0.0, 1.0), 2.5) * 0.16, is_iris);
+        let eye_atlas_ctr = select(vec2<f32>(0.29, 0.71), vec2<f32>(0.71, 0.29), in.uv.x > in.uv.y);
+        let iris_ctr = select(vec2<f32>(0.25, 0.50), eye_atlas_ctr, is_scanned_eye);
+        let caustic = select(0.0, pow(clamp(dot(-L.xy, (in.uv - iris_ctr) * 4.0), 0.0, 1.0), 2.5) * 0.14, is_iris);
         // Natural dark upper/lower eyelid cast shadow & moist sclera depth.
         let lid_shadow = mix(vec3<f32>(1.0), vec3<f32>(0.26, 0.22, 0.21), smoothstep(0.18, 0.82, local_y))
             * mix(1.0, 0.58, smoothstep(-0.32, -0.88, local_y))
@@ -511,10 +523,19 @@ fn fs_main(in: VertexOut, @builtin(front_facing) front_facing: bool) -> @locatio
         let tint_base = mat.base_color.rgb * in.color.rgb;
         let hair_base = (tint_base * luma_detail + vec3<f32>(0.010, 0.008, 0.007)) * strand_var;
 
+        // Smooth cranial dome blend + scanned hair normal map erases blocky low-poly facets!
+        let head_ctr = (g.eye_left.xyz + g.eye_right.xyz) * 0.5 + vec3<f32>(0.0, 0.18, -0.35);
+        let N_dome = normalize(in.world_pos - head_ctr);
+        let N_smooth = normalize(mix(N_raw, N_dome, 0.34));
+        var nh_ts = tex_normal.xyz * 2.0 - vec3<f32>(1.0);
+        nh_ts.x *= 0.65;
+        nh_ts.y *= 0.65;
+        let N_mapped = normalize(T_raw * nh_ts.x + B_raw * nh_ts.y + N_smooth * max(nh_ts.z, 0.45));
+
         let flow_ref = vec3<f32>(0.0, -1.0, 0.15);
-        let t_h = flow_ref - N_raw * dot(N_raw, flow_ref);
+        let t_h = flow_ref - N_mapped * dot(N_mapped, flow_ref);
         let T_hair = normalize(select(vec3<f32>(1.0, 0.0, 0.0), t_h, dot(t_h, t_h) > 1e-5));
-        let N_fiber = normalize(N_raw + (T_raw * ((micro_fine - 0.5) * 0.22)));
+        let N_fiber = normalize(N_mapped + (T_raw * ((micro_fine - 0.5) * 0.18)));
 
         let ndotl_wrap = clamp(dot(N_fiber, L) * 0.60 + 0.40, 0.0, 1.0);
         let spec1 = kajiya_kay_spec(T_hair, H, -0.06 + (micro_strand - 0.5) * 0.08, 128.0, N_fiber);
@@ -523,9 +544,9 @@ fn fs_main(in: VertexOut, @builtin(front_facing) front_facing: bool) -> @locatio
         let direct = hair_base * g.key_color.rgb * ndotl_wrap * mix(0.55, 1.0, shadow) * 0.72
             + vec3<f32>(0.68, 0.62, 0.56) * spec1 * g.key_color.rgb * 0.055 * shadow
             + sheen_col * spec2 * g.key_color.rgb * 0.085 * shadow;
-        let rim_f = pow(1.0 - max(dot(N_raw, V), 0.0), 3.2);
+        let rim_f = pow(1.0 - max(dot(N_smooth, V), 0.0), 3.2);
         let rim = rim_f * g.rim_color.rgb * (hair_base + vec3<f32>(0.03, 0.025, 0.02)) * 0.22;
-        let irr = sample_hdri_prefiltered(N_raw, 0.85);
+        let irr = sample_hdri_prefiltered(N_smooth, 0.85);
         let col = direct + rim + hair_base * irr * 0.46;
         return apply_pbr_xray_out(col, select(1.0, clamp(alpha * 1.4, 0.0, 1.0), mat.params.w > 0.0), reveal_w);
     }
@@ -567,7 +588,23 @@ fn fs_main(in: VertexOut, @builtin(front_facing) front_facing: bool) -> @locatio
     }
 
     // ------------------------------------------------------------------
-    // Standard PBR (Teeth=4, Gums/Tongue=5, Frames/Headwear/Collar=7)
+    // Material 4 & 5: Oral Cavity (Teeth & Gums/Tongue) with Mouth-Open AO
+    // ------------------------------------------------------------------
+    if kind == 4u || kind == 5u {
+        let mouth_open = clamp(in.color.a, 0.0, 1.0);
+        let oral_ao = mix(0.10, 0.92, smoothstep(0.03, 0.42, mouth_open));
+        let rough_o = clamp(mat.params.x, 0.12, 0.42);
+        let tint_o = select(vec3<f32>(1.0, 0.86, 0.84), vec3<f32>(0.95, 0.92, 0.87), kind == 4u);
+        let base_o = mat.base_color.rgb * tex_albedo.rgb * tint_o;
+        let ndotl_o = max(dot(N_raw, L), 0.0);
+        let spec_o = ggx_specular(N_raw, V, L, rough_o, vec3<f32>(0.04)) * g.key_color.rgb * 0.65;
+        let irr_o = sample_hdri_prefiltered(N_raw, 0.82);
+        let col_o = (base_o * g.key_color.rgb * ndotl_o * 0.65 + spec_o + base_o * irr_o * 0.42) * oral_ao;
+        return apply_pbr_xray_out(col_o, 1.0, reveal_w);
+    }
+
+    // ------------------------------------------------------------------
+    // Standard PBR (Frames/Headwear/Collar=7)
     // ------------------------------------------------------------------
     let rough = clamp(mat.params.x, 0.05, 0.96);
     let metal = clamp(mat.params.y, 0.0, 1.0);
