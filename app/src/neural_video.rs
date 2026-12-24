@@ -313,7 +313,7 @@ pub struct StarterPersona {
 }
 
 pub const STARTER_PERSONAS: [StarterPersona; 3] = [
-    StarterPersona { id: "nora", label: "Nora (Studio)", filename: "nora_studio.jpg" },
+    StarterPersona { id: "krista", label: "Krista (Studio)", filename: "krista_studio.jpg" },
     StarterPersona { id: "elena", label: "Elena (Research)", filename: "elena_studio.jpg" },
     StarterPersona { id: "marcus", label: "Marcus (Tech Dir)", filename: "marcus_studio.jpg" },
 ];
@@ -341,7 +341,7 @@ pub fn list_starter_personas() -> Vec<(StarterPersona, PathBuf)> {
     out
 }
 
-/// Finds the default studio portrait image, preferring `assets/personas/nora_studio.jpg`
+/// Finds the default studio portrait image, preferring `assets/personas/krista_studio.jpg`
 /// and falling back to `assets/samples/sample_portrait.jpg`.
 pub fn find_sample_portrait() -> Option<PathBuf> {
     if let Some((_, first)) = list_starter_personas().into_iter().next() {

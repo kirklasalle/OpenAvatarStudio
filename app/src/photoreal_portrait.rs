@@ -1,6 +1,6 @@
 //! Pure-safe-Rust (`unsafe_code = "forbid"`) 60–120 FPS 2.5D Photographic Portrait Animator.
 //!
-//! Drives studio webcam portraits (`nora_studio.jpg`, `elena_studio.jpg`, `marcus_studio.jpg`,
+//! Drives studio webcam portraits (`krista_studio.jpg`, `elena_studio.jpg`, `marcus_studio.jpg`,
 //! or any user photo) at **60+ FPS** with **0 MiB CUDA compute contention** using a smooth
 //! `64×64` bilinear inverse-warp control grid plus live palpebral iris/gaze/catchlight
 //! rendering, smooth upper/lower eyelid blinks, brow expression, breathing, and shaded

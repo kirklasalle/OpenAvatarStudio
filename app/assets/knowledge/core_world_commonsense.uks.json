@@ -310,12 +310,12 @@
       "importance": 0.8
     },
     {
-      "id": "concept_persona_nora",
-      "name": "Nora (Studio Persona)",
+      "id": "concept_persona_krista",
+      "name": "Krista (Studio Persona)",
       "concepts": ["persona", "starter"],
       "properties": {
         "style": "Warm, articulate, attentive studio conversationalist",
-        "portrait": "nora_studio.jpg"
+        "portrait": "krista_studio.jpg"
       },
       "provenance": "CuratedPack",
       "importance": 0.85
@@ -371,7 +371,7 @@
     { "source_id": "concept_earth", "relation_type": "HAS_A", "target_id": "concept_water", "strength": 0.95 },
     { "source_id": "concept_earth", "relation_type": "HAS_A", "target_id": "concept_gravity", "strength": 1.0 },
     { "source_id": "concept_earth", "relation_type": "EXHIBITS", "target_id": "concept_time_seasons", "strength": 0.95 },
-    { "source_id": "concept_persona_nora", "relation_type": "IS_A", "target_id": "concept_human", "strength": 0.85 },
+    { "source_id": "concept_persona_krista", "relation_type": "IS_A", "target_id": "concept_human", "strength": 0.85 },
     { "source_id": "concept_persona_elena", "relation_type": "IS_A", "target_id": "concept_human", "strength": 0.85 },
     { "source_id": "concept_persona_marcus", "relation_type": "IS_A", "target_id": "concept_human", "strength": 0.85 }
   ]

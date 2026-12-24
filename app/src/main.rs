@@ -516,7 +516,7 @@ fn main() -> ExitCode {
             }
             "--portrait-test" => {
                 let Some(out_png) = args.get(2) else {
-                    eprintln!("error: --portrait-test requires an output PNG path [--persona nora|elena|marcus] [--talk]");
+                    eprintln!("error: --portrait-test requires an output PNG path [--persona krista|elena|marcus] [--talk]");
                     return ExitCode::from(2);
                 };
                 let persona_id = args
@@ -524,7 +524,7 @@ fn main() -> ExitCode {
                     .position(|a| a == "--persona")
                     .and_then(|i| args.get(i + 1))
                     .map(|s| s.to_ascii_lowercase())
-                    .unwrap_or_else(|| "nora".to_string());
+                    .unwrap_or_else(|| "krista".to_string());
                 let talk = args.iter().any(|a| a == "--talk");
                 let blink = args.iter().any(|a| a == "--blink");
                 let personas = neural_video::list_starter_personas();

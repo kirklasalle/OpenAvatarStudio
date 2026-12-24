@@ -954,7 +954,7 @@ impl StudioApp {
 
     fn action_load_sample_portrait(&mut self) {
         if let Some(p) = find_sample_portrait() {
-            self.action_select_starter_persona("Nora (Studio)", p);
+            self.action_select_starter_persona("Krista (Studio)", p);
         } else {
             self.neural_status = "No starter persona found in assets/personas/.".to_string();
         }
