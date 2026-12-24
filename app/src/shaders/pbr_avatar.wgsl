@@ -192,6 +192,30 @@ fn kajiya_kay_spec(t: vec3<f32>, h: vec3<f32>, shift: f32, power: f32, n: vec3<f
     return dir_atten * pow(sin_th, power);
 }
 
+// Fast deterministic procedural noise for micro-pores, dermal mottling, hair strands & cloth weave.
+fn hash21(p: vec2<f32>) -> f32 {
+    var q = fract(p * vec2<f32>(123.34, 456.21));
+    q += dot(q, q + 45.32);
+    return fract(q.x * q.y);
+}
+
+fn vnoise2(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    let a = hash21(i);
+    let b = hash21(i + vec2<f32>(1.0, 0.0));
+    let c = hash21(i + vec2<f32>(0.0, 1.0));
+    let d = hash21(i + vec2<f32>(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+fn charlie_sheen(ndoth: f32, rough: f32) -> f32 {
+    let inv_r = 1.0 / max(rough * rough, 0.06);
+    let sin2 = max(1.0 - ndoth * ndoth, 0.0);
+    return (2.0 + inv_r) * pow(sin2, inv_r * 0.5) / (2.0 * PI);
+}
+
 fn compute_xray_reveal(world_pos: vec3<f32>, frag_xy: vec2<f32>) -> f32 {
     if g.xray_params.y < 0.5 {
         return 0.0;
@@ -276,20 +300,41 @@ fn fs_main(in: VertexOut, @builtin(front_facing) front_facing: bool) -> @locatio
         let cheek_dy = (in.world_pos.y - (eye_mid.y - 0.30)) / 0.16;
         let cheek_m = exp(-(cheek_dx * cheek_dx + cheek_dy * cheek_dy)) * smoothstep(-0.15, 0.25, in.world_pos.z - eye_mid.z + 0.35);
         let blush_col = mix(scanned_tinted, scanned_tinted * vec3<f32>(1.18, 0.72, 0.76), blush_amt * cheek_m * 0.55);
+        // Subtle organic dermal melanin/hemoglobin mottling so skin never looks flat or waxy.
+        let mottle_w = vnoise2(in.uv * 24.0 + vec2<f32>(3.1, 7.4));
+        let mottle_c = vnoise2(in.uv * 42.0 + vec2<f32>(11.2, 2.7));
+        let dermal_tint = mix(vec3<f32>(0.955, 0.945, 0.940), vec3<f32>(1.045, 1.015, 0.992), mottle_w)
+            * mix(vec3<f32>(0.975, 0.985, 1.010), vec3<f32>(1.028, 0.988, 0.980), mottle_c);
         let base_lin = select(
             mix(tex_albedo.rgb, mat.base_color.rgb, lip_mask * 0.85),
-            mix(blush_col, blush_col * vec3<f32>(1.18, 0.76, 0.76), lip_mask * 0.45),
+            mix(blush_col, blush_col * vec3<f32>(1.16, 0.74, 0.74), lip_mask * 0.48),
             is_scanned,
-        );
+        ) * dermal_tint;
+        // Facial-zone sebum & roughness breakup (oilier T-zone, velvety cheeks, moist lips).
+        let t_zone = exp(-pow((in.world_pos.x - eye_mid.x) / 0.22, 2.0))
+            * smoothstep(eye_mid.y - 0.55, eye_mid.y + 0.55, in.world_pos.y);
+        let rough_break = (vnoise2(in.uv * 110.0) - 0.5) * 0.08;
         let ao_map = mix(1.0, tex_orm.r, 0.55) * mix(0.65, 1.0, in.color.a) * mix(0.68, 1.0, in.color.g);
-        let rough_map = clamp(mix(tex_orm.g, 0.24, lip_mask * 0.72), 0.18, 0.94);
-        let translucency = clamp(max(tex_orm.b, in.color.b), 0.15, 1.0);
-        let sebum = clamp(tex_orm.a + lip_mask * 0.45, 0.0, 1.0);
+        let rough_map = clamp(
+            mix(tex_orm.g + rough_break - t_zone * 0.09, 0.22, lip_mask * 0.76),
+            0.16,
+            0.94,
+        );
+        let translucency = clamp(max(tex_orm.b, in.color.b), 0.18, 1.0);
+        let sebum = clamp(tex_orm.a + t_zone * 0.22 + lip_mask * 0.50, 0.0, 1.0);
 
-        // Tangent-space pore micro-normal (subtle velvety micro-relief)
+        // Two-octave procedural micro-pore & dermal grain normal detail (zero tiling blur at close-up).
+        let p_uv1 = in.uv * 280.0;
+        let p_uv2 = in.uv * 610.0;
+        let p_dx = (vnoise2(p_uv1 + vec2<f32>(0.18, 0.0)) - vnoise2(p_uv1 - vec2<f32>(0.18, 0.0))) * 0.18
+            + (vnoise2(p_uv2 + vec2<f32>(0.18, 0.0)) - vnoise2(p_uv2 - vec2<f32>(0.18, 0.0))) * 0.11;
+        let p_dy = (vnoise2(p_uv1 + vec2<f32>(0.0, 0.18)) - vnoise2(p_uv1 - vec2<f32>(0.0, 0.18))) * 0.18
+            + (vnoise2(p_uv2 + vec2<f32>(0.0, 0.18)) - vnoise2(p_uv2 - vec2<f32>(0.0, 0.18))) * 0.11;
+        let lip_crease = sin(in.uv.x * 460.0 + mottle_w * 4.0) * 0.06 * lip_mask;
+        let pore_scale = mix(1.0, 0.18, lip_mask);
         var n_ts = tex_normal.xyz * 2.0 - vec3<f32>(1.0);
-        n_ts.x *= 0.45;
-        n_ts.y *= 0.45;
+        n_ts.x = n_ts.x * 0.52 + p_dx * pore_scale + lip_crease;
+        n_ts.y = n_ts.y * 0.52 + p_dy * pore_scale;
         // Dynamic expression wrinkle normal perturbation driven by live ARKit weights
         let reg = tex_wrinkle.a;
         var w_drive = 0.0;
@@ -312,62 +357,80 @@ fn fs_main(in: VertexOut, @builtin(front_facing) front_facing: bool) -> @locatio
         let dP = max(length(fwidth(in.world_pos)), 1e-4);
         let curvature = clamp(dN / dP * 0.25, 0.0, 1.0);
 
+        // Balanced filmic dermal lighting (rich sculpted contours, never blown-out flat pale highlights).
         let sss_amt = g.rim_dir_int.w;
         let sss_diff = preintegrated_skin_sss(ndotl, curvature, sss_amt);
-        let soft_shadow = mix(0.62, 1.0, shadow);
-        let direct_diff = base_lin * sss_diff * g.key_color.rgb * soft_shadow * 0.72;
+        let soft_shadow = mix(0.52, 1.0, shadow);
+        let direct_diff = base_lin * sss_diff * g.key_color.rgb * soft_shadow * 0.62;
+
+        // Subtle opposite-side cool bounce fill keeps profile sculpted without washing out cheekbones.
+        let fill_dir = normalize(vec3<f32>(-L.x * 0.85, 0.22, 0.55));
+        let fill_wrap = clamp(dot(N, fill_dir) * 0.52 + 0.48, 0.0, 1.0);
+        let fill_diff = base_lin * vec3<f32>(0.18, 0.20, 0.26) * fill_wrap * ao_map * 0.38;
 
         // Thin-tissue backlit ear / nostril / eyelid subsurface transmission
         let back_dot = pow(clamp(dot(V, -L + N * 0.32), 0.0, 1.0), 3.0);
-        let sss_trans = base_lin * vec3<f32>(1.0, 0.24, 0.08) * back_dot * translucency * sss_amt * g.key_color.rgb * 0.85;
+        let sss_trans = base_lin * vec3<f32>(1.0, 0.22, 0.07) * back_dot * translucency * sss_amt * g.key_color.rgb * 0.72;
 
-        // Dual-lobe GGX specular: velvety epidermis + tighter oily sebum/lip wet coat
-        let f0 = vec3<f32>(0.028);
+        // Dual-lobe GGX specular: velvety epidermis + delicate oily T-zone/lip wet sheen
+        let f0 = vec3<f32>(0.026);
         let spec_primary = ggx_specular(N, V, L, rough_map, f0);
-        let spec_sebum = ggx_specular(N, V, L, max(rough_map * 0.50, 0.14), vec3<f32>(0.038)) * (0.20 + sebum * 0.42);
-        let direct_spec = (spec_primary + spec_sebum) * g.key_color.rgb * max(ndotl, 0.0) * soft_shadow * 0.48;
+        let spec_sebum = ggx_specular(N, V, L, max(rough_map * 0.48, 0.14), vec3<f32>(0.036)) * (0.16 + sebum * 0.34);
+        let direct_spec = (spec_primary + spec_sebum) * g.key_color.rgb * max(ndotl, 0.0) * soft_shadow * 0.32;
 
-        // Rim scatter light
+        // Rim scatter light + vellus peach-fuzz microfiber grazing sheen
         let rim_f = pow(1.0 - ndotv, 3.4) * clamp(dot(N, R_dir) * 0.65 + 0.35, 0.0, 1.0);
-        let rim_light = g.rim_color.rgb * rim_f * (base_lin * 0.65 + vec3<f32>(0.18)) * 0.32;
+        let rim_light = g.rim_color.rgb * rim_f * (base_lin * 0.58 + vec3<f32>(0.12)) * 0.26;
 
         // HDRI Image-Based Lighting (diffuse + split-sum GGX specular)
         let irr = sample_hdri_prefiltered(N, 0.92);
         let refl_v = reflect(-V, N);
         let env_spec = sample_hdri_prefiltered(refl_v, rough_map);
         let brdf = textureSampleLevel(t_brdf, s_mat, vec2<f32>(ndotv, rough_map), 0.0).rgb;
-        let ibl_diff = base_lin * irr * 0.48 * ao_map * w_ao;
-        let ibl_spec = env_spec * (f0 * brdf.r + brdf.g) * (0.45 + sebum * 0.25) * ao_map;
-        let peach = pow(1.0 - ndotv, 4.5) * 0.038 * irr;
+        let ibl_diff = base_lin * irr * 0.36 * ao_map * w_ao;
+        let ibl_spec = env_spec * (f0 * brdf.r + brdf.g) * (0.36 + sebum * 0.22) * ao_map;
+        let peach = pow(1.0 - ndotv, 4.4) * 0.035 * irr;
 
-        let col = direct_diff + sss_trans + direct_spec + rim_light + ibl_diff + ibl_spec + peach;
+        let col = direct_diff + fill_diff + sss_trans + direct_spec + rim_light + ibl_diff + ibl_spec + peach;
         return apply_pbr_xray_out(col, 1.0, reveal_w);
     }
 
     // ------------------------------------------------------------------
     // Material 1: Inner Eye (Vascular Sclera + Refracted Concave Iris)
+    // Supports both procedural split-atlas (w<0.5) & scanned CC0 eyes (w>=0.5)
     // ------------------------------------------------------------------
     if kind == 1u {
+        let is_scanned_eye = mat.params.w > 0.5;
         let is_iris = in.color.r > 0.5;
         let blink = in.color.g;
         let local_y = in.color.b;
         var sample_uv = in.uv;
         if is_iris {
-            // Subtle corneal refraction parallax shifting iris center toward viewer
+            // Physical corneal refraction parallax shifting the iris toward the viewer.
             let refr = refract(-V, N_raw, 1.0 / 1.376);
-            let iris_shift = refr.xy * 0.032;
-            sample_uv = clamp(in.uv + iris_shift, vec2<f32>(0.02, 0.02), vec2<f32>(0.48, 0.98));
+            let iris_shift = refr.xy * select(0.032, 0.018, is_scanned_eye);
+            sample_uv = select(
+                clamp(in.uv + iris_shift, vec2<f32>(0.02, 0.02), vec2<f32>(0.48, 0.98)),
+                clamp(in.uv + iris_shift, vec2<f32>(0.005, 0.005), vec2<f32>(0.995, 0.995)),
+                is_scanned_eye,
+            );
         }
-        let eye_lin = pow(textureSampleLevel(t_albedo, s_mat, sample_uv, 0.0).rgb, vec3<f32>(1.08));
-        let ndotl_s = clamp(dot(N_raw, L) * 0.65 + 0.35, 0.0, 1.0);
-        // Iris caustic boost on the side opposite the key light!
-        let caustic = select(0.0, pow(clamp(dot(-L.xy, (in.uv - vec2<f32>(0.25, 0.50)) * 4.0), 0.0, 1.0), 2.0) * 0.55, is_iris);
-        // Soft warm upper/lower eyelid ambient occlusion across sclera
-        let lid_shadow = mix(vec3<f32>(1.0), vec3<f32>(0.34, 0.32, 0.31), smoothstep(0.28, 0.88, local_y))
-            * mix(1.0, 0.64, smoothstep(-0.36, -0.92, local_y))
-            * (1.0 - blink * 0.72);
+        let sampled_eye = textureSampleLevel(t_albedo, s_mat, sample_uv, 0.0).rgb;
+        let eye_lin = select(
+            pow(sampled_eye, vec3<f32>(1.12)),
+            pow(sampled_eye, vec3<f32>(1.28)) * mat.base_color.rgb * 0.88,
+            is_scanned_eye,
+        );
+        let ndotl_s = clamp(dot(N_raw, L) * 0.58 + 0.42, 0.0, 1.0);
+        // Subtle iris internal caustic glow on the side opposite the key light.
+        let iris_ctr = select(vec2<f32>(0.25, 0.50), vec2<f32>(0.50, 0.50), is_scanned_eye);
+        let caustic = select(0.0, pow(clamp(dot(-L.xy, (in.uv - iris_ctr) * 4.0), 0.0, 1.0), 2.5) * 0.16, is_iris);
+        // Natural dark upper/lower eyelid cast shadow & moist sclera depth.
+        let lid_shadow = mix(vec3<f32>(1.0), vec3<f32>(0.26, 0.22, 0.21), smoothstep(0.18, 0.82, local_y))
+            * mix(1.0, 0.58, smoothstep(-0.32, -0.88, local_y))
+            * (1.0 - blink * 0.78);
         let irr = sample_hdri_prefiltered(N_raw, 0.75);
-        let col = eye_lin * (g.key_color.rgb * ndotl_s * 0.52 + irr * 0.72 + vec3<f32>(caustic) * g.key_color.rgb) * lid_shadow;
+        let col = eye_lin * (g.key_color.rgb * ndotl_s * 0.42 + irr * 0.46 + vec3<f32>(caustic) * g.key_color.rgb) * lid_shadow;
         return apply_pbr_xray_out(col, 1.0, reveal_w);
     }
 
@@ -432,28 +495,63 @@ fn fs_main(in: VertexOut, @builtin(front_facing) front_facing: bool) -> @locatio
 
     // ------------------------------------------------------------------
     // Material 9: Full-Color sRGB Textured Hair / Brow / Lash Cards
-    // Uses continuous world-vertical flow tangent (no UV mirror seam split!)
+    // Fixes crushed-black double-multiplication and adds Marschner micro-strands!
     // ------------------------------------------------------------------
     if kind == 9u {
         let alpha = tex_albedo.a * in.color.a;
         if mat.params.w > 0.0 && alpha < 0.08 {
             discard;
         }
-        let hair_base = tex_albedo.rgb * mat.base_color.rgb * in.color.rgb;
+        // Rich natural hair fiber relief with soft dual-lobe Marschner sheen (never white plastic bands).
+        let tex_luma = dot(tex_albedo.rgb, vec3<f32>(0.299, 0.587, 0.114));
+        let luma_detail = clamp(tex_luma / 0.28, 0.52, 1.24);
+        let micro_strand = vnoise2(vec2<f32>(in.uv.x * 320.0, in.uv.y * 22.0));
+        let micro_fine = vnoise2(vec2<f32>(in.uv.x * 760.0, in.uv.y * 42.0));
+        let strand_var = 0.76 + micro_strand * 0.32 + (micro_fine - 0.5) * 0.14;
+        let tint_base = mat.base_color.rgb * in.color.rgb;
+        let hair_base = (tint_base * luma_detail + vec3<f32>(0.010, 0.008, 0.007)) * strand_var;
+
         let flow_ref = vec3<f32>(0.0, -1.0, 0.15);
         let t_h = flow_ref - N_raw * dot(N_raw, flow_ref);
         let T_hair = normalize(select(vec3<f32>(1.0, 0.0, 0.0), t_h, dot(t_h, t_h) > 1e-5));
-        let ndotl_wrap = clamp(dot(N_raw, L) * 0.60 + 0.40, 0.0, 1.0);
-        let spec1 = kajiya_kay_spec(T_hair, H, -0.06, 84.0, N_raw);
-        let spec2 = kajiya_kay_spec(T_hair, H, 0.12, 34.0, N_raw);
-        let sheen_col = mix(hair_base, vec3<f32>(0.95, 0.88, 0.82), 0.22);
+        let N_fiber = normalize(N_raw + (T_raw * ((micro_fine - 0.5) * 0.22)));
+
+        let ndotl_wrap = clamp(dot(N_fiber, L) * 0.60 + 0.40, 0.0, 1.0);
+        let spec1 = kajiya_kay_spec(T_hair, H, -0.06 + (micro_strand - 0.5) * 0.08, 128.0, N_fiber);
+        let spec2 = kajiya_kay_spec(T_hair, H, 0.13 + (micro_strand - 0.5) * 0.08, 42.0, N_fiber);
+        let sheen_col = mix(hair_base * 2.2, vec3<f32>(0.62, 0.48, 0.38), 0.35);
         let direct = hair_base * g.key_color.rgb * ndotl_wrap * mix(0.55, 1.0, shadow) * 0.72
-            + vec3<f32>(0.92) * spec1 * g.key_color.rgb * 0.12 * shadow
-            + sheen_col * spec2 * g.key_color.rgb * 0.18 * shadow;
-        let rim = pow(1.0 - max(dot(N_raw, V), 0.0), 3.0) * g.rim_color.rgb * (hair_base + vec3<f32>(0.04)) * 0.22;
+            + vec3<f32>(0.68, 0.62, 0.56) * spec1 * g.key_color.rgb * 0.055 * shadow
+            + sheen_col * spec2 * g.key_color.rgb * 0.085 * shadow;
+        let rim_f = pow(1.0 - max(dot(N_raw, V), 0.0), 3.2);
+        let rim = rim_f * g.rim_color.rgb * (hair_base + vec3<f32>(0.03, 0.025, 0.02)) * 0.22;
         let irr = sample_hdri_prefiltered(N_raw, 0.85);
-        let col = direct + rim + hair_base * irr * 0.44;
+        let col = direct + rim + hair_base * irr * 0.46;
         return apply_pbr_xray_out(col, select(1.0, clamp(alpha * 1.4, 0.0, 1.0), mat.params.w > 0.0), reveal_w);
+    }
+
+    // ------------------------------------------------------------------
+    // Material 10: Woven Cloth / Clothing (Scanned Normal + Charlie Sheen)
+    // ------------------------------------------------------------------
+    if kind == 10u {
+        var nc_ts = tex_normal.xyz * 2.0 - vec3<f32>(1.0);
+        nc_ts.x *= 0.85;
+        nc_ts.y *= 0.85;
+        let N_c = normalize(T_raw * nc_ts.x + B_raw * nc_ts.y + N_raw * max(nc_ts.z, 0.35));
+        let rough_c = clamp(mat.params.x, 0.68, 0.96);
+        let tex_c = tex_albedo.rgb;
+        let base_c = tex_c * mat.base_color.rgb * 1.05 + vec3<f32>(0.012, 0.014, 0.018);
+        let ndotl = max(dot(N_c, L), 0.0);
+        let ndotl_wrap = clamp(dot(N_c, L) * 0.65 + 0.35, 0.0, 1.0);
+        let ndotv = max(dot(N_c, V), 1e-4);
+        let ndoth = max(dot(N_c, H), 0.0);
+        let sheen = charlie_sheen(ndoth, 0.62) * pow(1.0 - ndotv, 2.5) * 0.08;
+        let sheen_col = mix(base_c, vec3<f32>(0.78, 0.82, 0.88), 0.28);
+        let direct = base_c * g.key_color.rgb * ndotl_wrap * mix(0.45, 1.0, shadow) * 0.78
+            + sheen_col * sheen * g.key_color.rgb * ndotl;
+        let irr = sample_hdri_prefiltered(N_c, rough_c);
+        let rim = pow(1.0 - ndotv, 3.2) * g.rim_color.rgb * (base_c + vec3<f32>(0.03)) * 0.20;
+        return apply_pbr_xray_out(direct + base_c * irr * 0.52 + rim, 1.0, reveal_w);
     }
 
     // ------------------------------------------------------------------

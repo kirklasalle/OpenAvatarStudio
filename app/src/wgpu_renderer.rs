@@ -1391,6 +1391,7 @@ impl AvatarGpuEngine {
                 MaterialKind::StandardPbr => 7.0,
                 MaterialKind::EyewearLens => 8.0,
                 MaterialKind::TexturedHair => 9.0,
+                MaterialKind::Cloth => 10.0,
             };
             let mut m_bytes = Vec::with_capacity(32);
             if is_scanned_skin {
@@ -1408,7 +1409,14 @@ impl AvatarGpuEngine {
                     sm.base_color_rgb
                 };
                 push_vec4(&mut m_bytes, [srgb_u8_to_lin(mat_base_rgb[0]), srgb_u8_to_lin(mat_base_rgb[1]), srgb_u8_to_lin(mat_base_rgb[2]), 1.0]);
-                push_vec4(&mut m_bytes, [sm.roughness, sm.metallic, mat_kind_u, if sm.alpha_mode == AlphaMode::AlphaToCoverage { 0.18 } else { 0.0 }]);
+                let flag_w = if sm.material == MaterialKind::EyeInner && has_custom_albedo {
+                    1.0
+                } else if sm.alpha_mode == AlphaMode::AlphaToCoverage {
+                    0.18
+                } else {
+                    0.0
+                };
+                push_vec4(&mut m_bytes, [sm.roughness, sm.metallic, mat_kind_u, flag_w]);
             }
             let mat_buf = create_buffer_init(device, &m_bytes, wgpu::BufferUsages::UNIFORM, "oas_mat_ubo");
 
@@ -1475,7 +1483,7 @@ impl AvatarGpuEngine {
                     &self.white_view,
                     &self.white_view,
                 ),
-                MaterialKind::TexturedHair => (
+                MaterialKind::TexturedHair | MaterialKind::Cloth => (
                     custom_a_view.as_ref().unwrap_or(&self.white_view),
                     custom_n_view.as_ref().unwrap_or(&self.flat_nrm_view),
                     &self.white_view,

@@ -19,6 +19,8 @@ pub enum MaterialKind {
     EyewearLens,
     /// Full-color sRGB textured hair/brow/lash cards (e.g. CC0 MakeHuman assets).
     TexturedHair,
+    /// Woven fabric/clothing with procedural warp-weft micro-normals and Charlie sheen.
+    Cloth,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

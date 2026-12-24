@@ -136,6 +136,35 @@ enum PlaybackSource {
     Queue { timeline: QueuedVisemeTimeline, started: Instant },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SettingsTab {
+    General,
+    AnatomyRealism,
+    Plugins,
+    AiModels,
+    VoiceAudio,
+}
+
+impl SettingsTab {
+    const ALL: [SettingsTab; 5] = [
+        SettingsTab::General,
+        SettingsTab::AnatomyRealism,
+        SettingsTab::Plugins,
+        SettingsTab::AiModels,
+        SettingsTab::VoiceAudio,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            SettingsTab::General => "General",
+            SettingsTab::AnatomyRealism => "Anatomy & Realism",
+            SettingsTab::Plugins => "Plugins",
+            SettingsTab::AiModels => "AI & Models",
+            SettingsTab::VoiceAudio => "Voice & Audio",
+        }
+    }
+}
+
 enum DownloadEvent {
     Progress { downloaded: u64, total: u64 },
     Done(Result<PathBuf, String>),
@@ -388,6 +417,8 @@ pub struct StudioApp {
     wgpu_target_format: Option<eframe::wgpu::TextureFormat>,
     detached_stage: bool,
     show_options_dialog: bool,
+    settings_tab: SettingsTab,
+    selected_settings_plugin: Option<String>,
     show_help_dialog: bool,
     playback: PlaybackSource,
     audio: AudioPlayer,
@@ -470,6 +501,8 @@ impl Default for StudioApp {
             wgpu_target_format: None,
             detached_stage: false,
             show_options_dialog: false,
+            settings_tab: SettingsTab::Plugins,
+            selected_settings_plugin: Some("com.kirklasalle.hcep".to_string()),
             show_help_dialog: false,
             playback: PlaybackSource::None,
             audio: AudioPlayer::default(),
@@ -2415,7 +2448,8 @@ impl StudioApp {
                     }
 
                     if ui
-                        .selectable_label(self.show_options_dialog, "Options")
+                        .selectable_label(self.show_options_dialog, "Settings")
+                        .on_hover_text("Open Settings (Ctrl+,)")
                         .clicked()
                     {
                         self.show_options_dialog = !self.show_options_dialog;
@@ -3017,6 +3051,10 @@ impl StudioApp {
                                         .color(Color32::from_rgb(138, 156, 182)),
                                 );
                             }
+                            if ui.small_button("Open Settings → Plugins...").clicked() {
+                                self.settings_tab = SettingsTab::Plugins;
+                                self.show_options_dialog = true;
+                            }
                             ui.separator();
                             egui::CollapsingHeader::new(format!(
                                 "Advanced: 52 ARKit Blendshapes ({} active)",
@@ -3189,6 +3227,10 @@ impl StudioApp {
                                     ui.checkbox(&mut self.anatomy.conform_avatar_to_skeleton, "Conform Avatar to Skeleton");
                                 });
                                 if self.anatomy.conform_avatar_to_skeleton {
+                                    ui.checkbox(
+                                        &mut self.anatomy.conform_neck_and_shoulders,
+                                        "Conform Neck & Shoulders",
+                                    );
                                     ui.add(
                                         egui::Slider::new(&mut self.anatomy.conform_strength, 0.0..=1.0)
                                             .text("Conform Strength"),
@@ -3893,6 +3935,10 @@ impl StudioApp {
                                     self.mind.cognitive_host.plugins.len()
                                 );
                             }
+                            if ui.small_button("Open Settings → Plugins...").clicked() {
+                                self.settings_tab = SettingsTab::Plugins;
+                                self.show_options_dialog = true;
+                            }
                             ui.checkbox(&mut self.mind.copilot_enabled, "Enable Studio Copilot (Inline Actions)");
                             ui.horizontal(|ui| {
                                 ui.selectable_value(
@@ -4392,62 +4438,524 @@ impl StudioApp {
             });
     }
 
+    fn render_plugin_schema_controls(
+        ui: &mut egui::Ui,
+        pid: &str,
+        schema: &oas_plugin_sdk::PluginUiSchema,
+        obj: &mut serde_json::Map<String, serde_json::Value>,
+        status_out: &mut String,
+        id_prefix: &str,
+    ) {
+        for sec in &schema.sections {
+            egui::CollapsingHeader::new(&sec.title)
+                .id_salt(format!("{id_prefix}_{pid}_{}", sec.id))
+                .default_open(true)
+                .show(ui, |ui| {
+                    for ctrl in &sec.controls {
+                        match ctrl {
+                            PluginUiControl::Checkbox { key, label, tooltip } => {
+                                let mut v = obj
+                                    .get(key)
+                                    .and_then(serde_json::Value::as_bool)
+                                    .unwrap_or(false);
+                                let r = ui.checkbox(&mut v, label);
+                                if !tooltip.is_empty() {
+                                    r.clone().on_hover_text(tooltip);
+                                }
+                                if r.changed() {
+                                    obj.insert(key.clone(), serde_json::Value::Bool(v));
+                                }
+                            }
+                            PluginUiControl::Slider { key, label, min, max, suffix, tooltip } => {
+                                let mut v = obj
+                                    .get(key)
+                                    .and_then(serde_json::Value::as_f64)
+                                    .map(|x| x as f32)
+                                    .unwrap_or(*min);
+                                let mut sl = egui::Slider::new(&mut v, *min..=*max).text(label);
+                                if !suffix.is_empty() {
+                                    sl = sl.suffix(suffix);
+                                }
+                                let r = ui.add(sl);
+                                if !tooltip.is_empty() {
+                                    r.clone().on_hover_text(tooltip);
+                                }
+                                if r.changed() {
+                                    obj.insert(key.clone(), serde_json::json!(v));
+                                }
+                            }
+                            PluginUiControl::Select { key, label, options, tooltip } => {
+                                let cur = obj
+                                    .get(key)
+                                    .and_then(serde_json::Value::as_str)
+                                    .unwrap_or_else(|| options.first().map(|o| o.0.as_str()).unwrap_or(""))
+                                    .to_string();
+                                let cur_lbl = options
+                                    .iter()
+                                    .find(|(id, _)| id == &cur)
+                                    .map(|(_, l)| l.as_str())
+                                    .unwrap_or(cur.as_str());
+                                ui.horizontal(|ui| {
+                                    ui.label(label);
+                                    let cb = egui::ComboBox::from_id_salt(format!("{id_prefix}_{pid}_{key}"))
+                                        .selected_text(cur_lbl)
+                                        .show_ui(ui, |ui| {
+                                            for (oid, olbl) in options {
+                                                if ui.selectable_label(cur == *oid, olbl).clicked() {
+                                                    obj.insert(key.clone(), serde_json::Value::String(oid.clone()));
+                                                }
+                                            }
+                                        });
+                                    if !tooltip.is_empty() {
+                                        cb.response.on_hover_text(format!("{label}: {tooltip}"));
+                                    }
+                                });
+                            }
+                            PluginUiControl::TextInput { key, label, placeholder, max_len, tooltip } => {
+                                let mut v = obj
+                                    .get(key)
+                                    .and_then(serde_json::Value::as_str)
+                                    .unwrap_or("")
+                                    .to_string();
+                                ui.label(label);
+                                let r = ui.add(egui::TextEdit::singleline(&mut v).hint_text(placeholder));
+                                if !tooltip.is_empty() {
+                                    r.clone().on_hover_text(tooltip);
+                                }
+                                if r.changed() {
+                                    if *max_len > 0 && v.len() > *max_len {
+                                        v.truncate(*max_len);
+                                    }
+                                    obj.insert(key.clone(), serde_json::Value::String(v));
+                                }
+                            }
+                            PluginUiControl::MultilineText { key, label, rows, max_len, tooltip } => {
+                                let mut v = obj
+                                    .get(key)
+                                    .and_then(serde_json::Value::as_str)
+                                    .unwrap_or("")
+                                    .to_string();
+                                ui.label(label);
+                                let r = ui.add(
+                                    egui::TextEdit::multiline(&mut v).desired_rows((*rows).max(2)),
+                                );
+                                if !tooltip.is_empty() {
+                                    r.clone().on_hover_text(tooltip);
+                                }
+                                if r.changed() {
+                                    if *max_len > 0 && v.len() > *max_len {
+                                        v.truncate(*max_len);
+                                    }
+                                    obj.insert(key.clone(), serde_json::Value::String(v));
+                                }
+                            }
+                            PluginUiControl::ActionButton { id, label, tooltip } => {
+                                let r = ui.button(label);
+                                if !tooltip.is_empty() {
+                                    r.clone().on_hover_text(tooltip);
+                                }
+                                if r.clicked() {
+                                    *status_out = format!("Plugin action triggered: {id}");
+                                }
+                            }
+                        }
+                    }
+                });
+        }
+    }
+
     fn render_dialogs(&mut self, ctx: &egui::Context) {
         if self.show_options_dialog {
             let mut open = self.show_options_dialog;
-            egui::Window::new("Options")
+            egui::Window::new("Settings")
                 .open(&mut open)
                 .collapsible(false)
-                .resizable(false)
+                .resizable(true)
+                .default_size([790.0, 560.0])
+                .min_size([620.0, 440.0])
                 .show(ctx, |ui| {
-                    ui.label("Render Engine");
-                    for backend in RenderBackend::ALL {
-                        ui.selectable_value(&mut self.render_backend, backend, backend.label());
-                    }
+                    ui.horizontal(|ui| {
+                        // Left category rail
+                        ui.vertical(|ui| {
+                            ui.set_min_width(148.0);
+                            ui.set_max_width(156.0);
+                            for tab in SettingsTab::ALL {
+                                let sel = self.settings_tab == tab;
+                                let btn = egui::Button::new(
+                                    RichText::new(tab.label())
+                                        .size(13.0)
+                                        .color(if sel { Color32::WHITE } else { Color32::from_rgb(202, 214, 232) }),
+                                )
+                                .fill(if sel { Color32::from_rgb(44, 106, 188) } else { Color32::from_rgb(30, 36, 48) })
+                                .min_size(Vec2::new(148.0, 34.0));
+                                if ui.add(btn).clicked() {
+                                    self.settings_tab = tab;
+                                }
+                                ui.add_space(4.0);
+                            }
+                        });
+                        ui.separator();
+
+                        // Right scrollable content pane
+                        ui.vertical(|ui| {
+                            egui::ScrollArea::vertical()
+                                .id_salt("settings_detail_scroll")
+                                .max_height(468.0)
+                                .show(ui, |ui| {
+                                    match self.settings_tab {
+                                        SettingsTab::General => {
+                                            ui.heading("General & Rendering");
+                                            ui.separator();
+                                            ui.label(RichText::new("Render Engine").strong());
+                                            for backend in RenderBackend::ALL {
+                                                ui.selectable_value(&mut self.render_backend, backend, backend.label());
+                                            }
+                                            ui.separator();
+                                            ui.label(RichText::new("Texture Resolution").strong());
+                                            ui.horizontal(|ui| {
+                                                for res in TextureResolution::ALL {
+                                                    ui.selectable_value(&mut self.texture_res, res, res.label());
+                                                }
+                                            });
+                                            ui.separator();
+                                            ui.label(RichText::new("Stage Lighting").strong());
+                                            ui.horizontal(|ui| {
+                                                for lp in LightingPreset::ALL {
+                                                    ui.selectable_value(&mut self.preset.appearance.lighting, lp, lp.label());
+                                                }
+                                            });
+                                            ui.separator();
+                                            ui.label(RichText::new("CPU Shading Mode (fallback)").strong());
+                                            for mode in ShadingMode::ALL {
+                                                ui.selectable_value(&mut self.shading, mode, mode.label());
+                                            }
+                                            ui.separator();
+                                            ui.checkbox(&mut self.enable_prosody, "Breathing & Speech Prosody");
+                                            ui.checkbox(&mut self.preset.mood.auto_blink, "Auto Blink");
+                                            ui.checkbox(&mut self.preset.mood.idle_sway, "Idle Sway");
+                                            ui.checkbox(&mut self.preset.mood.cursor_gaze, "Cursor Gaze Tracking");
+                                            ui.checkbox(&mut self.show_metrics_hud, "Show Live Cephalometric Metrics HUD");
+                                            ui.checkbox(&mut self.use_procedural_fallback, "Use Procedural Mesh Fallback");
+                                        }
+                                        SettingsTab::AnatomyRealism => {
+                                            ui.heading("Anatomy Conformation & Photorealism");
+                                            ui.separator();
+                                            ui.checkbox(&mut self.anatomy.enabled, "Show Anatomical X-Ray / 3D Skull Overlay (BodyParts3D)");
+                                            ui.checkbox(&mut self.anatomy.full_body_view, "Full Body View");
+                                            ui.checkbox(&mut self.anatomy.conform_avatar_to_skeleton, "Conform Avatar to Skeleton & Human Outline (Forehead, Nose, Lips, Chin)");
+                                            ui.checkbox(&mut self.anatomy.conform_neck_and_shoulders, "Conform Neck (Cervical Curve) & Shoulders");
+                                            ui.add(egui::Slider::new(&mut self.anatomy.conform_strength, 0.0..=1.0).text("Conform Strength"));
+                                            ui.add(egui::Slider::new(&mut self.anatomy.skin_opacity, 0.0..=1.0).text("X-Ray Skin Opacity"));
+                                            ui.checkbox(&mut self.anatomy.show_rig_wireframe, "Show 163-Bone Rig Wireframe");
+                                            ui.separator();
+                                            ui.label(RichText::new("Photorealistic Skin, Eye & Exposure Tuning").strong());
+                                            ui.add(egui::Slider::new(&mut self.preset.appearance.skin_sss, 0.0..=1.0).text("Subsurface Scattering (SSS)"));
+                                            ui.add(egui::Slider::new(&mut self.preset.appearance.skin_roughness, 0.12..=0.95).text("Skin Roughness"));
+                                            ui.add(egui::Slider::new(&mut self.preset.appearance.pore_detail, 0.0..=1.0).text("Micro-Pore Detail"));
+                                            ui.add(egui::Slider::new(&mut self.preset.appearance.wrinkle_intensity, 0.0..=1.0).text("Dynamic Expression Wrinkles"));
+                                            ui.add(egui::Slider::new(&mut self.preset.appearance.freckles, 0.0..=1.0).text("Freckles & Melanin"));
+                                            ui.add(egui::Slider::new(&mut self.preset.appearance.blush, 0.0..=1.0).text("Cheek Blush"));
+                                            ui.add(egui::Slider::new(&mut self.preset.appearance.eye_wetness, 0.0..=1.0).text("Corneal Wetness & Catchlights"));
+                                            ui.add(egui::Slider::new(&mut self.preset.appearance.hdr_exposure, 0.35..=2.5).text("HDR Exposure"));
+                                        }
+                                        SettingsTab::Plugins => {
+                                            ui.heading("Plugins (Sandboxed WASM Host)");
+                                            ui.label(
+                                                RichText::new("All runtime plugins execute inside an isolated wasmtime sandbox (SHA-256 verified, fuel-metered, zero WASI FS/net access). Each plugin manages its own persistent configuration below.")
+                                                    .size(11.0)
+                                                    .color(Color32::from_rgb(172, 188, 212)),
+                                            );
+                                            ui.separator();
+
+                                            // Host-level Plugin Controls
+                                            ui.horizontal_wrapped(|ui| {
+                                                if ui.button("Reload All Plugins").clicked() {
+                                                    self.plugin_host.reload();
+                                                    self.mind.cognitive_host.reload();
+                                                    let seed = seed_from_name(&self.preset.name);
+                                                    for gp in &mut self.plugin_host.gaze_plugins {
+                                                        gp.reset(seed);
+                                                    }
+                                                    for cp in &mut self.mind.cognitive_host.plugins {
+                                                        cp.reset(seed);
+                                                    }
+                                                    self.status_message = format!(
+                                                        "Reloaded {} gaze + {} cognitive WASM plugin(s).",
+                                                        self.plugin_host.gaze_plugins.len(),
+                                                        self.mind.cognitive_host.plugins.len()
+                                                    );
+                                                }
+                                                let active_gaze_lbl = self
+                                                    .plugin_host
+                                                    .resolve_gaze_index(self.preset.active_gaze_plugin.as_deref())
+                                                    .map(|i| self.plugin_host.gaze_plugins[i].manifest.name.as_str())
+                                                    .unwrap_or("Built-In Basic Gaze");
+                                                ui.label("Active Gaze:");
+                                                egui::ComboBox::from_id_salt("settings_active_gaze_combo")
+                                                    .selected_text(active_gaze_lbl)
+                                                    .show_ui(ui, |ui| {
+                                                        if ui
+                                                            .selectable_label(
+                                                                self.preset.active_gaze_plugin.as_deref() == Some("builtin"),
+                                                                "Built-In Basic Gaze",
+                                                            )
+                                                            .clicked()
+                                                        {
+                                                            self.preset.active_gaze_plugin = Some("builtin".to_string());
+                                                        }
+                                                        for gp in &self.plugin_host.gaze_plugins {
+                                                            let id = gp.manifest.id.clone();
+                                                            if ui
+                                                                .selectable_label(
+                                                                    self.plugin_host.resolve_gaze_index(self.preset.active_gaze_plugin.as_deref())
+                                                                        .is_some_and(|i| self.plugin_host.gaze_plugins[i].manifest.id == id),
+                                                                    &gp.manifest.name,
+                                                                )
+                                                                .clicked()
+                                                            {
+                                                                self.preset.active_gaze_plugin = Some(id);
+                                                            }
+                                                        }
+                                                    });
+                                            });
+                                            if !self.plugin_host.load_errors.is_empty()
+                                                || !self.mind.cognitive_host.load_errors.is_empty()
+                                            {
+                                                ui.separator();
+                                                for err in self.plugin_host.load_errors.iter().chain(self.mind.cognitive_host.load_errors.iter()) {
+                                                    ui.label(
+                                                        RichText::new(format!("Load error: {err}"))
+                                                            .size(10.5)
+                                                            .color(Color32::from_rgb(255, 138, 138)),
+                                                    );
+                                                }
+                                            }
+                                            ui.separator();
+
+                                            // Installed Plugin Selector Row
+                                            let mut all_ids: Vec<(String, String, bool, bool)> = Vec::new();
+                                            for gp in &self.plugin_host.gaze_plugins {
+                                                all_ids.push((gp.manifest.id.clone(), gp.manifest.name.clone(), gp.sha256_verified, true));
+                                            }
+                                            for cp in &self.mind.cognitive_host.plugins {
+                                                if !all_ids.iter().any(|(id, _, _, _)| id == &cp.manifest.id) {
+                                                    all_ids.push((cp.manifest.id.clone(), cp.manifest.name.clone(), cp.sha256_verified, false));
+                                                }
+                                            }
+                                            if all_ids.is_empty() {
+                                                ui.label("No WASM plugins installed under plugins/. Drop plugin folders containing plugin.json + .wasm and click Reload All Plugins.");
+                                            } else {
+                                                let cur_sel = self
+                                                    .selected_settings_plugin
+                                                    .as_ref()
+                                                    .filter(|sid| all_ids.iter().any(|(id, _, _, _)| id == *sid))
+                                                    .cloned()
+                                                    .unwrap_or_else(|| all_ids[0].0.clone());
+                                                self.selected_settings_plugin = Some(cur_sel.clone());
+
+                                                ui.label(RichText::new("Installed Plugins — Select to Configure").strong());
+                                                ui.horizontal_wrapped(|ui| {
+                                                    for (id, name, ok, is_gaze) in &all_ids {
+                                                        let kind_tag = if *is_gaze { "Gaze/HCEP" } else { "Cognitive" };
+                                                        let sha_tag = if *ok { "✓" } else { "!" };
+                                                        if ui
+                                                            .selectable_label(cur_sel == *id, format!("{name} [{kind_tag} {sha_tag}]"))
+                                                            .clicked()
+                                                        {
+                                                            self.selected_settings_plugin = Some(id.clone());
+                                                        }
+                                                    }
+                                                });
+                                                ui.separator();
+
+                                                // Render FULL per-plugin configuration panel for selected plugin (including HCEP!)
+                                                if let Some(gidx) = self.plugin_host.gaze_plugins.iter().position(|p| p.manifest.id == cur_sel) {
+                                                    let manifest = self.plugin_host.gaze_plugins[gidx].manifest.clone();
+                                                    let schema = self.plugin_host.gaze_plugins[gidx].ui_schema.clone();
+                                                    let default_cfg = self.plugin_host.gaze_plugins[gidx].default_config.clone();
+                                                    let verified = self.plugin_host.gaze_plugins[gidx].sha256_verified;
+                                                    let is_active = self.plugin_host.resolve_gaze_index(self.preset.active_gaze_plugin.as_deref()) == Some(gidx);
+
+                                                    ui.horizontal_wrapped(|ui| {
+                                                        ui.label(RichText::new(&manifest.name).strong().size(15.0).color(Color32::from_rgb(142, 206, 255)));
+                                                        ui.label(
+                                                            RichText::new(if verified { "SHA-256 Verified" } else { "Unverified" })
+                                                                .size(11.0)
+                                                                .color(if verified { Color32::from_rgb(132, 232, 168) } else { Color32::from_rgb(245, 198, 120) }),
+                                                        );
+                                                        if is_active {
+                                                            ui.label(RichText::new("• ACTIVE").strong().size(11.0).color(Color32::from_rgb(122, 232, 178)));
+                                                        } else if ui.small_button("Set Active").clicked() {
+                                                            self.preset.active_gaze_plugin = Some(manifest.id.clone());
+                                                        }
+                                                    });
+                                                    ui.label(
+                                                        RichText::new(format!("ID: {} • v{} • {} • {}", manifest.id, manifest.version, manifest.author, manifest.license))
+                                                            .size(10.5)
+                                                            .color(Color32::from_rgb(154, 172, 198)),
+                                                    );
+                                                    ui.label(RichText::new(&manifest.description).size(11.0));
+                                                    ui.add_space(4.0);
+
+                                                    let cfg_entry = self
+                                                        .preset
+                                                        .plugin_configs
+                                                        .entry(manifest.id.clone())
+                                                        .or_insert_with(|| default_cfg.clone());
+
+                                                    // Presets row
+                                                    if !schema.presets.is_empty() {
+                                                        ui.label(RichText::new("Plugin Presets").strong());
+                                                        ui.horizontal_wrapped(|ui| {
+                                                            for pr in &schema.presets {
+                                                                let btn = ui.button(&pr.label);
+                                                                let btn = if !pr.description.is_empty() {
+                                                                    btn.on_hover_text(&pr.description)
+                                                                } else {
+                                                                    btn
+                                                                };
+                                                                if btn.clicked()
+                                                                    && let Ok(updated) = self.plugin_host.gaze_plugins[gidx].apply_preset(&pr.id, cfg_entry)
+                                                                {
+                                                                    *cfg_entry = updated;
+                                                                    self.status_message = format!("Applied {} preset '{}'.", manifest.name, pr.label);
+                                                                }
+                                                            }
+                                                        });
+                                                    }
+
+                                                    // All plugin sections & controls
+                                                    if let Some(obj) = cfg_entry.as_object_mut() {
+                                                        Self::render_plugin_schema_controls(
+                                                            ui,
+                                                            &manifest.id,
+                                                            &schema,
+                                                            obj,
+                                                            &mut self.status_message,
+                                                            "set_plg",
+                                                        );
+                                                    }
+
+                                                    ui.add_space(6.0);
+                                                    ui.horizontal(|ui| {
+                                                        if ui.button("Reset Plugin Defaults").clicked() {
+                                                            *cfg_entry = default_cfg;
+                                                            self.plugin_host.gaze_plugins[gidx].reset(seed_from_name(&self.preset.name));
+                                                            self.status_message = format!("Reset {} to defaults.", manifest.name);
+                                                        }
+                                                        if is_active && ui.button("Disable (Use Built-In)").clicked() {
+                                                            self.preset.active_gaze_plugin = Some("builtin".to_string());
+                                                        }
+                                                    });
+
+                                                    // Live Plugin Telemetry (HCEP / GazeDriver)
+                                                    if let Some(po) = &self.last_plugin_output
+                                                        && is_active
+                                                    {
+                                                        ui.separator();
+                                                        ui.label(RichText::new("Live Plugin Telemetry").strong());
+                                                        ui.label(
+                                                            RichText::new(format!(
+                                                                "Mode: {} • Vertex: {} • Saccading: {}\nEye yaw/pitch: [{:+.2}°, {:+.2}°] • Lid follow: {:+.2}\n{}",
+                                                                po.active_mode,
+                                                                po.active_vertex,
+                                                                if po.is_saccading { "yes" } else { "no" },
+                                                                po.eye_local_yaw_deg,
+                                                                po.eye_local_pitch_deg,
+                                                                po.upper_lid_follow,
+                                                                po.telemetry
+                                                            ))
+                                                            .monospace()
+                                                            .size(10.5)
+                                                            .color(Color32::from_rgb(162, 224, 198)),
+                                                        );
+                                                    }
+                                                } else if let Some(cidx) = self.mind.cognitive_host.plugins.iter().position(|p| p.manifest.id == cur_sel) {
+                                                    let manifest = self.mind.cognitive_host.plugins[cidx].manifest.clone();
+                                                    let schema = self.mind.cognitive_host.plugins[cidx].ui_schema.clone();
+                                                    let default_cfg = self.mind.cognitive_host.plugins[cidx].default_config.clone();
+                                                    let verified = self.mind.cognitive_host.plugins[cidx].sha256_verified;
+                                                    let is_active = self.mind.cognitive_host.resolve_cognitive_index(self.preset.active_cognitive_plugin.as_deref()) == Some(cidx);
+
+                                                    ui.horizontal_wrapped(|ui| {
+                                                        ui.label(RichText::new(&manifest.name).strong().size(15.0).color(Color32::from_rgb(142, 206, 255)));
+                                                        ui.label(
+                                                            RichText::new(if verified { "SHA-256 Verified" } else { "Unverified" })
+                                                                .size(11.0)
+                                                                .color(if verified { Color32::from_rgb(132, 232, 168) } else { Color32::from_rgb(245, 198, 120) }),
+                                                        );
+                                                        if !is_active && ui.small_button("Set Active").clicked() {
+                                                            self.preset.active_cognitive_plugin = Some(manifest.id.clone());
+                                                        }
+                                                    });
+                                                    ui.label(RichText::new(&manifest.description).size(11.0));
+                                                    let cfg_entry = self
+                                                        .preset
+                                                        .plugin_configs
+                                                        .entry(manifest.id.clone())
+                                                        .or_insert_with(|| default_cfg.clone());
+                                                    if let Some(obj) = cfg_entry.as_object_mut() {
+                                                        Self::render_plugin_schema_controls(
+                                                            ui,
+                                                            &manifest.id,
+                                                            &schema,
+                                                            obj,
+                                                            &mut self.mind.mind_status,
+                                                            "set_cog",
+                                                        );
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        SettingsTab::AiModels => {
+                                            ui.heading("AI, Models & Studio Copilot");
+                                            ui.separator();
+                                            ui.label(self.mind.hw_caps.summary_line());
+                                            ui.checkbox(&mut self.mind.vram_orchestrator.auto_handoff, "Auto VRAM Handoff (llama-server ↔ LivePortrait)");
+                                            ui.label(RichText::new(&self.mind.vram_orchestrator.last_event).size(10.5).color(Color32::from_rgb(168, 198, 224)));
+                                            ui.separator();
+                                            ui.checkbox(&mut self.mind.copilot_enabled, "Enable Studio Copilot (Inline Actions)");
+                                            ui.horizontal(|ui| {
+                                                ui.selectable_value(&mut self.mind.copilot_mode, CopilotApplyMode::AutoApply, "Auto-Apply");
+                                                ui.selectable_value(&mut self.mind.copilot_mode, CopilotApplyMode::PreviewConfirm, "Preview & Confirm");
+                                            });
+                                            ui.checkbox(&mut self.mind.vision_enabled, "Opt-In Multimodal Vision (OFF by default, single-turn only)");
+                                            if !self.mind.vision_enabled {
+                                                self.mind.pending_vision_image = None;
+                                            }
+                                            ui.separator();
+                                            if ui.button("Open Full Mind / AI Tab (Providers & Model Library)").clicked() {
+                                                self.active_tab = StudioTab::MindAi;
+                                                self.show_options_dialog = false;
+                                            }
+                                        }
+                                        SettingsTab::VoiceAudio => {
+                                            ui.heading("Voice & Audio");
+                                            ui.separator();
+                                            ui.checkbox(&mut self.preset.voice.quiet, "Quiet Mode (Mute Audio & Lip-Sync)");
+                                            ui.add(egui::Slider::new(&mut self.preset.voice.volume, 0.0..=1.0).text("Master Volume"));
+                                            ui.add(egui::Slider::new(&mut self.preset.voice.speech_rate, 0.5..=2.0).text("Speech Rate"));
+                                            ui.add(egui::Slider::new(&mut self.preset.voice.pitch_scale, 0.5..=2.0).text("Pitch Scale"));
+                                            ui.separator();
+                                            ui.checkbox(&mut self.mind.auto_speak_replies, "Auto-speak streaming LLM replies");
+                                            ui.checkbox(&mut self.mind.echo_guard, "Echo Guard (+9.5 dB while speaking)");
+                                            ui.add(egui::Slider::new(&mut self.mind.vad_sensitivity, 0.05..=0.98).text("VAD Sensitivity"));
+                                            ui.separator();
+                                            if ui.button("Open Full Mind / AI Voice Panel").clicked() {
+                                                self.active_tab = StudioTab::MindAi;
+                                                self.show_options_dialog = false;
+                                            }
+                                        }
+                                    }
+                                });
+                        });
+                    });
                     ui.separator();
-                    ui.label("Shading Mode (CPU fallback)");
-                    for mode in ShadingMode::ALL {
-                        ui.selectable_value(&mut self.shading, mode, mode.label());
-                    }
-                    ui.separator();
-                    ui.checkbox(&mut self.anatomy.enabled, "Anatomical X-Ray / 3D Skull (BodyParts3D)");
-                    ui.checkbox(&mut self.anatomy.show_rig_wireframe, "163-Bone Rig Wireframe");
-                    ui.checkbox(&mut self.enable_prosody, "Breathing & Speech Prosody");
-                    ui.checkbox(&mut self.use_procedural_fallback, "Use Procedural Mesh Fallback");
-                    ui.checkbox(&mut self.preset.mood.auto_blink, "Auto Blink");
-                    ui.checkbox(&mut self.preset.mood.idle_sway, "Idle Sway");
-                    ui.checkbox(&mut self.preset.mood.cursor_gaze, "Cursor Gaze Tracking");
-                    ui.separator();
-                    ui.label(RichText::new("Plugins (WASM Sandbox)").strong());
-                    if self.plugin_host.gaze_plugins.is_empty() {
-                        ui.label("No WASM plugins loaded.");
-                    } else {
-                        for gp in &self.plugin_host.gaze_plugins {
-                            let badge = if gp.sha256_verified { "SHA-256 OK" } else { "unverified" };
-                            ui.label(format!("• {} v{} ({badge})", gp.manifest.name, gp.manifest.version));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.button("Close").clicked() {
+                            self.show_options_dialog = false;
                         }
-                    }
-                    if ui.button("Reload Plugins").clicked() {
-                        self.plugin_host.reload();
-                        let seed = seed_from_name(&self.preset.name);
-                        for gp in &mut self.plugin_host.gaze_plugins {
-                            gp.reset(seed);
-                        }
-                        self.status_message = format!("Reloaded {} WASM plugin(s).", self.plugin_host.gaze_plugins.len());
-                    }
-                    ui.separator();
-                    ui.label("Lighting Preset");
-                    for preset in LightingPreset::ALL {
-                        ui.selectable_value(
-                            &mut self.preset.appearance.lighting,
-                            preset,
-                            preset.label(),
-                        );
-                    }
-                    ui.separator();
-                    if ui.button("Close").clicked() {
-                        self.show_options_dialog = false;
-                    }
+                    });
                 });
             if !open {
                 self.show_options_dialog = false;
@@ -4487,6 +4995,9 @@ impl eframe::App for StudioApp {
         let ctx = ui.ctx().clone();
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::K)) {
             self.mind.chat_drawer_open = !self.mind.chat_drawer_open;
+        }
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::Comma)) {
+            self.show_options_dialog = !self.show_options_dialog;
         }
         self.poll_background_tasks(&ctx);
         let elapsed = self.started_at.elapsed().as_secs_f32();
@@ -4532,7 +5043,10 @@ impl eframe::App for StudioApp {
             } else if !self.use_procedural_fallback
                 && let Some(rig) = &self.cc0_rig
             {
-                let anat_conform = if self.anatomy.enabled || self.anatomy.full_body_view {
+                let anat_conform = if self.anatomy.conform_avatar_to_skeleton
+                    || self.anatomy.enabled
+                    || self.anatomy.full_body_view
+                {
                     self.anatomy_pack.as_deref().map(|p| (p, &self.anatomy))
                 } else {
                     None

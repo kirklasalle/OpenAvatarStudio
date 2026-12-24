@@ -295,6 +295,7 @@ pub struct AnatomySettings {
     pub fit_offset: [f32; 3],
     pub fit_rot_deg: [f32; 3],
     pub conform_avatar_to_skeleton: bool,
+    pub conform_neck_and_shoulders: bool,
     pub conform_strength: f32,
     pub show_rig_wireframe: bool,
 }
@@ -328,8 +329,9 @@ impl Default for AnatomySettings {
             fit_depth: 1.0,
             fit_offset: [0.0, 0.0, 0.0],
             fit_rot_deg: [0.0, 0.0, 0.0],
-            conform_avatar_to_skeleton: false,
-            conform_strength: 0.75,
+            conform_avatar_to_skeleton: true,
+            conform_neck_and_shoulders: true,
+            conform_strength: 0.88,
             show_rig_wireframe: false,
         }
     }
@@ -572,6 +574,103 @@ impl CranialBoneEnvelope {
         [self.cx, self.cz]
     }
 
+    /// High-resolution cylindrical envelope built directly from the BodyParts3D
+    /// outer human skin/head silhouette (`AnatomyMeshId::Outline`), covering top
+    /// of scalp through forehead, nose, lips, chin, occiput, and upper neck.
+    pub fn build_from_outline_mesh(outline: &AnatomyMeshData) -> Self {
+        let bins_az = 144usize;
+        let bins_y = 96usize;
+        let cx = Self::CENTER_X;
+        let cz = Self::CENTER_Z;
+        let y_min = -13.0f32;
+        let y_max = 14.6f32;
+        let mut raw = vec![0.0f32; bins_az * bins_y];
+        for v in &outline.vertices {
+            let y = v[1];
+            if !(y_min..=y_max).contains(&y) {
+                continue;
+            }
+            let dx = v[0] - cx;
+            let dz = v[2] - cz;
+            let r = (dx * dx + dz * dz).sqrt();
+            if !r.is_finite() {
+                continue;
+            }
+            let ang = dz.atan2(dx).rem_euclid(std::f32::consts::TAU);
+            let az = ((ang / std::f32::consts::TAU) * bins_az as f32).floor() as usize % bins_az;
+            let ty = ((y - y_min) / (y_max - y_min)).clamp(0.0, 0.9999);
+            let iy = (ty * bins_y as f32).floor() as usize;
+            let idx = iy * bins_az + az;
+            if r > raw[idx] {
+                raw[idx] = r;
+            }
+        }
+        // Fill sparse gaps gently without inflating real profile features.
+        let mut filled = raw.clone();
+        for _ in 0..3 {
+            let prev = filled.clone();
+            for iy in 0..bins_y {
+                for az in 0..bins_az {
+                    let idx = iy * bins_az + az;
+                    if prev[idx] > 0.1 {
+                        continue;
+                    }
+                    let mut sum = 0.0f32;
+                    let mut cnt = 0.0f32;
+                    for dy in -1isize..=1 {
+                        let ny = iy as isize + dy;
+                        if ny < 0 || ny >= bins_y as isize {
+                            continue;
+                        }
+                        for da in -1isize..=1 {
+                            let na = (az as isize + da).rem_euclid(bins_az as isize) as usize;
+                            let val = prev[ny as usize * bins_az + na];
+                            if val > 0.1 {
+                                sum += val;
+                                cnt += 1.0;
+                            }
+                        }
+                    }
+                    if cnt > 0.0 {
+                        filled[idx] = sum / cnt;
+                    }
+                }
+            }
+        }
+        // Gentle 3x3 average smoothing preserves crisp forehead, nose, lips & chin profile.
+        let mut smoothed = vec![0.0f32; bins_az * bins_y];
+        for iy in 0..bins_y {
+            for az in 0..bins_az {
+                let mut sum = 0.0f32;
+                let mut cnt = 0.0f32;
+                for dy in -1isize..=1 {
+                    let ny = iy as isize + dy;
+                    if ny < 0 || ny >= bins_y as isize {
+                        continue;
+                    }
+                    for da in -1isize..=1 {
+                        let na = (az as isize + da).rem_euclid(bins_az as isize) as usize;
+                        let val = filled[ny as usize * bins_az + na];
+                        if val > 0.1 {
+                            sum += val;
+                            cnt += 1.0;
+                        }
+                    }
+                }
+                smoothed[iy * bins_az + az] = if cnt > 0.0 { sum / cnt } else { 0.0 };
+            }
+        }
+        Self {
+            cx,
+            cz,
+            y_min,
+            y_max,
+            bins_az,
+            bins_y,
+            radii: smoothed,
+        }
+    }
+
     /// Returns bilinearly interpolated cranial/mandibular outer radius (cm) at `local_cm`.
     pub fn sample_cranial_bone_radius_cm(&self, local_cm: Vec3) -> Option<f32> {
         if !(self.y_min..=self.y_max).contains(&local_cm.y) {
@@ -620,12 +719,91 @@ pub struct HeadFitMetrics {
     pub body_joint_pairs: [Option<(Vec3, Vec3, Mat4)>; BODY_SEGMENT_COUNT],
 }
 
+/// Vertical cervical neck & throat contour extracted from `AnatomyMeshId::Outline`
+/// (in BodyParts3D head cm space) so the avatar's neck matches real cervical lordosis.
+#[derive(Debug, Clone)]
+pub struct CervicalNeckGuide {
+    pub y_min_cm: f32,
+    pub y_max_cm: f32,
+    pub z_center_by_y: Vec<f32>,
+    pub back_z_by_y: Vec<f32>,
+    pub front_z_by_y: Vec<f32>,
+    pub half_w_by_y: Vec<f32>,
+}
+
+impl CervicalNeckGuide {
+    const BINS: usize = 32;
+    const Y_MIN: f32 = -12.8;
+    const Y_MAX: f32 = -4.5;
+
+    pub fn build_from_outline(outline: &AnatomyMeshData) -> Self {
+        let mut back = vec![f32::INFINITY; Self::BINS];
+        let mut front = vec![f32::NEG_INFINITY; Self::BINS];
+        let mut hw = vec![0.0f32; Self::BINS];
+        for v in &outline.vertices {
+            let y = v[1];
+            if !(Self::Y_MIN..=Self::Y_MAX).contains(&y) {
+                continue;
+            }
+            let t = ((y - Self::Y_MIN) / (Self::Y_MAX - Self::Y_MIN)).clamp(0.0, 0.9999);
+            let bi = (t * Self::BINS as f32).floor() as usize;
+            back[bi] = back[bi].min(v[2]);
+            front[bi] = front[bi].max(v[2]);
+            hw[bi] = hw[bi].max(v[0].abs());
+        }
+        let mut z_center = vec![-4.2f32; Self::BINS];
+        for i in 0..Self::BINS {
+            if back[i].is_finite() && front[i].is_finite() && front[i] > back[i] {
+                z_center[i] = 0.5 * (back[i] + front[i]);
+            } else {
+                back[i] = 0.0;
+                front[i] = 0.0;
+                hw[i] = 0.0;
+            }
+        }
+        Self {
+            y_min_cm: Self::Y_MIN,
+            y_max_cm: Self::Y_MAX,
+            z_center_by_y: z_center,
+            back_z_by_y: back,
+            front_z_by_y: front,
+            half_w_by_y: hw,
+        }
+    }
+
+    /// Returns interpolated `(z_center, back_z, front_z, half_width)` in cm for `y_cm`.
+    pub fn sample(&self, y_cm: f32) -> Option<(f32, f32, f32, f32)> {
+        if !(self.y_min_cm..=self.y_max_cm).contains(&y_cm) || self.z_center_by_y.is_empty() {
+            return None;
+        }
+        let fy = ((y_cm - self.y_min_cm) / (self.y_max_cm - self.y_min_cm))
+            * (self.z_center_by_y.len() - 1) as f32;
+        let i0 = (fy.floor() as usize).min(self.z_center_by_y.len() - 1);
+        let i1 = (i0 + 1).min(self.z_center_by_y.len() - 1);
+        let t = (fy - i0 as f32).clamp(0.0, 1.0);
+        let hw0 = self.half_w_by_y[i0];
+        let hw1 = self.half_w_by_y[i1];
+        if hw0 < 0.5 && hw1 < 0.5 {
+            return None;
+        }
+        let lerp = |a: f32, b: f32| a + (b - a) * t;
+        Some((
+            lerp(self.z_center_by_y[i0], self.z_center_by_y[i1]),
+            lerp(self.back_z_by_y[i0], self.back_z_by_y[i1]),
+            lerp(self.front_z_by_y[i0], self.front_z_by_y[i1]),
+            lerp(hw0, hw1),
+        ))
+    }
+}
+
 /// Complete cached BodyParts3D adult head + 220-bone post-cranial anatomy pack.
 #[derive(Debug)]
 pub struct AnatomyPack {
     pub meshes: [AnatomyMeshData; ANATOMY_MESH_COUNT],
     pub body_segments: Vec<BodySegmentData>,
     pub cranial_envelope: CranialBoneEnvelope,
+    pub skin_outline_envelope: CranialBoneEnvelope,
+    pub neck_guide: CervicalNeckGuide,
     pub jaw_pivot: Vec3,
     pub eye_mid_bp: Vec3,
     pub ipd_bp: f32,
@@ -771,7 +949,10 @@ impl AnatomyPack {
 
         let cranium = &meshes[AnatomyMeshId::Cranium as usize];
         let jaw = &meshes[AnatomyMeshId::Jaw as usize];
+        let outline = &meshes[AnatomyMeshId::Outline as usize];
         let cranial_envelope = CranialBoneEnvelope::build(cranium, jaw);
+        let skin_outline_envelope = CranialBoneEnvelope::build_from_outline_mesh(outline);
+        let neck_guide = CervicalNeckGuide::build_from_outline(outline);
 
         Ok(Self {
             cranium_max_y: cranium.max[1],
@@ -780,6 +961,8 @@ impl AnatomyPack {
             meshes,
             body_segments: Vec::new(),
             cranial_envelope,
+            skin_outline_envelope,
+            neck_guide,
             jaw_pivot: Vec3::new(meta.jaw_pivot[0], meta.jaw_pivot[1], meta.jaw_pivot[2]),
             eye_mid_bp,
             ipd_bp,
@@ -1763,6 +1946,16 @@ mod tests {
         }
         // FootRight toes must point toward +Z after 180° Y rotation; right shoulder sits at -X.
         let sr = &pack.body_segments[BodySegmentId::ShoulderRight as usize];
+        // Verify full skin outline envelope & cervical neck guide return valid anatomical radii.
+        let r_forehead = pack.skin_outline_envelope.sample_cranial_bone_radius_cm(Vec3::new(0.0, 6.0, 4.0));
+        let r_nose = pack.skin_outline_envelope.sample_cranial_bone_radius_cm(Vec3::new(0.0, -1.0, 5.0));
+        let r_chin = pack.skin_outline_envelope.sample_cranial_bone_radius_cm(Vec3::new(0.0, -7.5, 4.0));
+        let r_neck = pack.skin_outline_envelope.sample_cranial_bone_radius_cm(Vec3::new(0.0, -10.5, -2.0));
+        assert!(r_forehead.is_some_and(|r| r > 4.0 && r < 15.0));
+        assert!(r_nose.is_some_and(|r| r > 4.0 && r < 16.0));
+        assert!(r_chin.is_some_and(|r| r > 3.0 && r < 15.0));
+        assert!(r_neck.is_some_and(|r| r > 2.0 && r < 14.0), "r_neck={r_neck:?}");
+        assert!(pack.neck_guide.sample(-10.5).is_some());
         let fr = &pack.body_segments[BodySegmentId::FootRight as usize];
         assert!(sr.anchor_b.x < -0.1, "expected ShoulderRight.x < 0, got {}", sr.anchor_b.x);
         assert!(fr.anchor_b.z > 0.03, "expected FootRight toes +Z forward, got {}", fr.anchor_b.z);

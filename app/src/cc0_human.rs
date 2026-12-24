@@ -568,8 +568,8 @@ impl Cc0HumanRig {
         );
         let shirt = load_accessory(
             dir, "CC0_Shirt", "shirt.obj", "shirt.mhclo",
-            "shirt_albedo.png", Some("shirt_normal.png"), MaterialKind::StandardPbr, AlphaMode::Opaque,
-            0.84, 0.0, false, true, [64, 82, 112],
+            "shirt_albedo.png", Some("shirt_normal.png"), MaterialKind::Cloth, AlphaMode::Opaque,
+            0.82, 0.0, false, true, [118, 134, 158],
         );
 
         Ok(Self {
@@ -848,54 +848,122 @@ fn build_cc0_facial_hair(
                 let [cx, cz] = pack.cranial_envelope.center_cm();
                 let eye_y0 = eye_mid0.y;
                 let eye_z0 = eye_mid0.z;
+                let mut deltas = vec![Vec3::ZERO; morphed_verts.len()];
+
                 for (vi, &flag) in is_body_vert.iter().enumerate() {
                     if !flag {
                         continue;
                     }
                     let rp = morphed_verts[vi];
-                    if rp.y <= eye_y0 - 1.25 {
+                    if rp.y <= eye_y0 - 3.30 {
                         continue;
                     }
-                    let neck_fade = ((rp.y - (eye_y0 - 1.25)) / 0.55).clamp(0.0, 1.0);
+                    let local_cm = rest_to_bp.transform_point(rp);
                     let dx_abs = rp.x.abs();
                     let dy_eye = rp.y - eye_y0;
                     let dz_eye = rp.z - eye_z0;
-                    // Preserve nose bridge/tip, ears, and lips from inward pulling.
-                    let ear_p = ((dx_abs - 0.68) / 0.22).clamp(0.0, 1.0)
-                        * (1.0 - ((dy_eye + 0.15).abs() / 0.55).clamp(0.0, 1.0));
-                    let nose_p = (1.0 - (dx_abs / 0.26).clamp(0.0, 1.0))
-                        * (1.0 - ((dy_eye + 0.36).abs() / 0.30).clamp(0.0, 1.0))
-                        * ((dz_eye - 0.02) / 0.35).clamp(0.0, 1.0);
-                    let lip_p = (1.0 - (dx_abs / 0.30).clamp(0.0, 1.0))
-                        * (1.0 - ((dy_eye + 0.74).abs() / 0.18).clamp(0.0, 1.0))
-                        * ((dz_eye + 0.08) / 0.35).clamp(0.0, 1.0);
-                    let preserve = ear_p.max(nose_p).max(lip_p).clamp(0.0, 1.0);
 
-                    let local_cm = rest_to_bp.transform_point(rp);
-                    let Some(r_bone) = pack.cranial_envelope.sample_cranial_bone_radius_cm(local_cm) else {
-                        continue;
-                    };
-                    let dx = local_cm.x - cx;
-                    let dz = local_cm.z - cz;
-                    let r_cur = (dx * dx + dz * dz).sqrt();
-                    if r_cur < 1.0 || !r_cur.is_finite() {
+                    // Preserve ONLY outer ears and tight inner eyelids so the forehead, brow,
+                    // nose silhouette, lips, chin, jaw, occiput, neck & clavicles truly conform!
+                    let ear_p = ((dx_abs - 0.68) / 0.20).clamp(0.0, 1.0)
+                        * (1.0 - ((dy_eye + 0.14).abs() / 0.52).clamp(0.0, 1.0));
+                    let eye_socket_p = (1.0 - ((dx_abs - ipd0 * 0.5).abs() / 0.20).clamp(0.0, 1.0))
+                        * (1.0 - (dy_eye.abs() / 0.14).clamp(0.0, 1.0))
+                        * ((dz_eye + 0.06) / 0.18).clamp(0.0, 1.0);
+                    let preserve = ear_p.max(eye_socket_p * 0.92).clamp(0.0, 1.0);
+
+                    let mut target_cm = local_cm;
+                    // Region A: Head, Forehead, Nose, Lips, Chin, Jaw & Upper Neck (Outline + Skull)
+                    if local_cm.y >= -14.5 {
+                        let r_outline = pack.skin_outline_envelope.sample_cranial_bone_radius_cm(local_cm);
+                        let r_bone = pack.cranial_envelope.sample_cranial_bone_radius_cm(local_cm);
+                        let dx = local_cm.x - cx;
+                        let dz = local_cm.z - cz;
+                        let r_cur = (dx * dx + dz * dz).sqrt();
+                        if r_cur >= 1.0 && r_cur.is_finite() {
+                            let r_target = match (r_outline, r_bone) {
+                                (Some(ro), Some(rb)) => ro.max(rb + 0.34),
+                                (Some(ro), None) => ro,
+                                (None, Some(rb)) => rb + 0.70,
+                                (None, None) => r_cur,
+                            };
+                            let blend_w = if r_cur < r_target {
+                                // Never allow bone to poke through skin.
+                                strength * (1.0 - ear_p * 0.6)
+                            } else {
+                                // Pull forehead, nose, lips, chin & occiput crisply onto human outline.
+                                0.82 * strength * (1.0 - preserve * 0.88)
+                            };
+                            let neck_fade = ((local_cm.y + 14.5) / 2.2).clamp(0.0, 1.0);
+                            let new_r = (r_cur + (r_target - r_cur) * blend_w * neck_fade).max(1.0);
+                            let ratio = new_r / r_cur;
+                            target_cm.x = cx + dx * ratio;
+                            target_cm.z = cz + dz * ratio;
+                        }
+                    }
+
+                    // Region B: Cervical Spine Lordosis (back nape) & Front Throat / Clavicle-Shoulder slope
+                    if aset.conform_neck_and_shoulders && (-23.5..=-6.5).contains(&local_cm.y) {
+                        if let Some((nz_c, n_back, n_front, n_hw)) = pack.neck_guide.sample(local_cm.y) {
+                            let ny_w = (((-6.5 - local_cm.y) / 2.5).clamp(0.0, 1.0))
+                                * (((local_cm.y + 18.5) / 2.5).clamp(0.0, 1.0));
+                            let w_n = strength * 0.76 * ny_w;
+                            // Back of neck hugs cervical curve (fixes boxy straight nape behind C1-C7).
+                            if target_cm.z < nz_c && n_back < nz_c - 1.0 {
+                                target_cm.z += (n_back - target_cm.z) * w_n * 0.78;
+                            } else if target_cm.z >= nz_c && n_front > nz_c + 1.0 {
+                                // Front throat aligns cleanly into sternal notch & mandible underside.
+                                target_cm.z += (n_front - target_cm.z) * w_n * 0.68;
+                            }
+                            if n_hw > 2.5 && target_cm.x.abs() > n_hw * 0.82 {
+                                let sx = target_cm.x.signum();
+                                let desired_x = sx * n_hw * 1.04;
+                                target_cm.x += (desired_x - target_cm.x) * w_n * 0.45;
+                            }
+                        } else if local_cm.y < -16.5 {
+                            // Gently seat upper trapezius / clavicles backward onto the thoracic cage.
+                            let sh_w = ((-16.5 - local_cm.y) / 6.5).clamp(0.0, 1.0) * strength;
+                            target_cm.z += (-3.8 - target_cm.z) * 0.14 * sh_w;
+                        }
+                    }
+
+                    let adj_rest = bp_to_rest.transform_point(target_cm);
+                    deltas[vi] = adj_rest.sub(rp);
+                }
+
+                // 2-pass Laplacian smoothing on displacement vectors guarantees C1 silky-smooth skin contours.
+                let mut adj: Vec<Vec<usize>> = vec![Vec::new(); morphed_verts.len()];
+                for (grp, tri_v, _) in &self.base_obj.faces {
+                    if grp != "body" {
                         continue;
                     }
-                    // Thinner soft tissue on forehead/vault (0.72 cm), fuller on cheeks/jaw (1.05 cm).
-                    let cheek_t = ((2.0 - local_cm.y) / 6.0).clamp(0.0, 1.0);
-                    let t_tissue = 0.72 + 0.33 * cheek_t;
-                    let r_target = r_bone + t_tissue;
-                    let delta = if r_cur < r_target {
-                        // Never allow bone to poke through skin.
-                        (r_target - r_cur) * strength * neck_fade
-                    } else {
-                        // Gently drape excess skin inward while keeping facial features crisp.
-                        (r_target - r_cur) * 0.35 * (1.0 - preserve) * strength * neck_fade
-                    };
-                    let new_r = (r_cur + delta).max(1.0);
-                    let ratio = new_r / r_cur;
-                    let adj_cm = Vec3::new(cx + dx * ratio, local_cm.y, cz + dz * ratio);
-                    morphed_verts[vi] = bp_to_rest.transform_point(adj_cm);
+                    for k in 0..3 {
+                        let a = tri_v[k];
+                        let b = tri_v[(k + 1) % 3];
+                        if a < adj.len() && b < adj.len() {
+                            adj[a].push(b);
+                            adj[b].push(a);
+                        }
+                    }
+                }
+                for _ in 0..2 {
+                    let prev = deltas.clone();
+                    for (vi, nbrs) in adj.iter().enumerate() {
+                        if !is_body_vert[vi] || nbrs.is_empty() {
+                            continue;
+                        }
+                        let mut avg = Vec3::ZERO;
+                        for &ni in nbrs {
+                            avg = avg.add(prev[ni]);
+                        }
+                        avg = avg.scale(1.0 / nbrs.len() as f32);
+                        deltas[vi] = prev[vi].scale(0.45).add(avg.scale(0.55));
+                    }
+                }
+                for (vi, &flag) in is_body_vert.iter().enumerate() {
+                    if flag {
+                        morphed_verts[vi] = morphed_verts[vi].add(deltas[vi]);
+                    }
                 }
                 skel.refit_to_vertices(&morphed_verts);
             }
@@ -1250,9 +1318,9 @@ fn build_cc0_facial_hair(
             }
             let mut inner_sm = PbrSubMesh::new(
                 "CC0_EyesInner",
-                MaterialKind::StandardPbr,
+                MaterialKind::EyeInner,
                 eye_tint,
-                0.14,
+                0.08,
                 0.0,
                 AlphaMode::Opaque,
                 false,
@@ -1301,7 +1369,20 @@ fn build_cc0_facial_hair(
                             .and_then(|u| eyes.obj.uvs.get(u).copied())
                             .unwrap_or([0.5, 0.5]);
                         dst.uvs.push(uv);
-                        dst.colors.push([1.0, 1.0, 1.0, 1.0]);
+                        // Pass iris_mask, blink_amt & local_y_norm so pbr_avatar.wgsl EyeInner refraction & lid AO activate!
+                        let p_eye = posed_pos[tri_v[k]];
+                        let side_ctr = if (p_eye.x - eye_centers[0].x).abs() < (p_eye.x - eye_centers[1].x).abs() {
+                            eye_centers[0]
+                        } else {
+                            eye_centers[1]
+                        };
+                        let local_y = ((p_eye.y - side_ctr.y) / 0.11).clamp(-1.0, 1.0);
+                        let du = uv[0] - 0.5;
+                        let dv = uv[1] - 0.5;
+                        let iris_m = if (du * du + dv * dv).sqrt() < 0.24 { 1.0 } else { 0.0 };
+                        let blink_m = weights.get(crate::model::ArkBlendshape::EyeBlinkLeft)
+                            .max(weights.get(crate::model::ArkBlendshape::EyeBlinkRight));
+                        dst.colors.push([iris_m, blink_m, local_y, 1.0]);
                         idx
                     });
                     out_tri[k] = ni;
@@ -1389,6 +1470,11 @@ fn build_cc0_facial_hair(
                 if let Some(hair) = selected_hair {
                     let mut h_sm = emit_accessory(hair, None, preset.props.hair_rgb, None);
                     for p in &mut h_sm.positions {
+                        // Hug frontal hairline gently inward so hair conforms cleanly to the frontal bone.
+                        if p.z > eye_z_studio + 0.04 && p.y > eye_y_studio + 0.16 {
+                            let front_t = ((p.z - (eye_z_studio + 0.04)) / 0.35).clamp(0.0, 1.0);
+                            p.z -= 0.045 * front_t;
+                        }
                         match style {
                             HairStyle::ShortCrop => {
                                 p.x = hc.x + (p.x - hc.x) * 0.96;
