@@ -1,0 +1,8 @@
+CC0 1.0 Universal (Public Domain Dedication)
+
+All human base mesh geometry (base.obj), skeletal rig (default.mhskel), bone weights
+(default_weights.mhw), FACS facial pose units (face-poseunits.json / face-poseunits.bvh),
+morph targets (targets/*.target), eyes, teeth, tongue, eyebrows, eyelashes, hair, clothing,
+and skin textures in this directory originate from MakeHuman / MPFB2 core system assets,
+explicitly released into the public domain under CC0 1.0 by Data Collection AB, Joel Palmius,
+and Jonas Hauquier (http://www.makehumancommunity.org).

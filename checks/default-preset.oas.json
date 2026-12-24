@@ -1,0 +1,92 @@
+﻿{
+  "schema_version": 1,
+  "name": "Starter Avatar",
+  "shape": {
+    "head_width": 0.0,
+    "head_height": 0.0,
+    "jaw_width": 0.0,
+    "chin_length": 0.0,
+    "cheekbone_fullness": 0.1,
+    "nose_length": 0.0,
+    "nose_width": 0.0,
+    "eye_spacing": 0.0,
+    "eye_size": 0.0,
+    "lip_fullness": 0.0,
+    "ear_size": 0.0,
+    "neck_length": 0.0
+  },
+  "appearance": {
+    "skin_rgb": [
+      224,
+      178,
+      146
+    ],
+    "eye_rgb": [
+      68,
+      128,
+      186
+    ],
+    "lip_rgb": [
+      192,
+      108,
+      104
+    ],
+    "brow_rgb": [
+      72,
+      50,
+      38
+    ],
+    "blush": 0.25,
+    "lighting": "Studio",
+    "background_rgb": [
+      28,
+      34,
+      44
+    ]
+  },
+  "props": {
+    "hair_style": "SidePart",
+    "hair_rgb": [
+      66,
+      46,
+      34
+    ],
+    "eyewear": "None",
+    "eyewear_rgb": [
+      36,
+      40,
+      48
+    ],
+    "headwear": "None",
+    "headwear_rgb": [
+      56,
+      92,
+      138
+    ],
+    "facial_hair": "None"
+  },
+  "mood": {
+    "preset": "Neutral",
+    "smile": 0.15,
+    "frown": 0.0,
+    "brow_raise": 0.05,
+    "brow_furrow": 0.0,
+    "blink_left": 0.0,
+    "blink_right": 0.0,
+    "gaze_x": 0.0,
+    "gaze_y": 0.0,
+    "jaw_open": 0.0,
+    "lip_pucker": 0.0,
+    "head_nod": 0.0,
+    "head_tilt": 0.0,
+    "auto_blink": true,
+    "idle_sway": true,
+    "cursor_gaze": true
+  },
+  "voice": {
+    "script": "Hello! Welcome to Open Avatar Studio. This is a clean-room three-dimensional character.",
+    "speech_rate": 1.0,
+    "pitch_scale": 1.0,
+    "quiet": false
+  }
+}

@@ -1,0 +1,8 @@
+# OpenAvatarStudio LivePortrait CUDA FP16 inference dependencies
+# Note: torch >= 2.6.0 is required when converting raw .pth checkpoints (CVE-2025-32434).
+# Runtime inference loads .safetensors exclusively and never executes pickle deserialization.
+torch>=2.6.0
+safetensors>=0.4.5
+opencv-python>=4.10.0
+PyYAML>=6.0.2
+imageio-ffmpeg>=0.5.1

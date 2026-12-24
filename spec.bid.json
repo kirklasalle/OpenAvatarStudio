@@ -1,0 +1,96 @@
+{
+  "version": 1,
+  "title": "OpenAvatarStudio Clean-Room Behavioral Blueprint",
+  "license": "MIT OR Apache-2.0",
+  "schema_version": 1,
+  "state_machines": [
+    {
+      "id": "studio_workflow_tabs",
+      "description": "Six-tab desktop studio inspector controlling character geometry, materials, props, expressions, voice/lip-sync, and rendering engines.",
+      "states": ["Shape", "Skin", "Props", "Mood", "Voice", "PhotoAi"],
+      "initial_state": "Shape"
+    },
+    {
+      "id": "audio_sapi_lifecycle",
+      "description": "Asynchronous local Windows SAPI synthesis and PCM WAV envelope playback lifecycle.",
+      "states": ["Idle", "Synthesizing", "Playing", "Quiet", "Error"],
+      "initial_state": "Idle"
+    },
+    {
+      "id": "liveportrait_daemon_lifecycle",
+      "description": "Persistent out-of-process CUDA FP16 LivePortrait JSON-lines daemon lifecycle.",
+      "states": ["Stopped", "Starting", "Ready", "EncodingSource", "RenderingFrame", "Exited"],
+      "initial_state": "Stopped"
+    }
+  ],
+  "contracts": {
+    "cli": [
+      { "flag": "--decode [FILE]", "purpose": "Validate and emit canonical .oas.json from file or stdin ('-')." },
+      { "flag": "--encode [FILE]", "purpose": "Validate and emit canonical .oas.json from file or stdin ('-')." },
+      { "flag": "--print-default", "purpose": "Emit the canonical default AvatarPreset JSON." },
+      { "flag": "--export-skeletal-glb OUT [PR]", "purpose": "Export complete 163-bone skinned glTF 2.0 (.glb) with embedded PNG textures." },
+      { "flag": "--export-glb OUT [PR]", "purpose": "Export binary glTF 2.0 (.glb) procedural mesh." },
+      { "flag": "--export-glb-arkit OUT [PR]", "purpose": "Export binary glTF 2.0 (.glb) with 52 ARKit morph targets." },
+      { "flag": "--export-gltf OUT [PR]", "purpose": "Export embedded-buffer glTF 2.0 (.gltf)." },
+      { "flag": "--export-obj OUT [PR]", "purpose": "Export Wavefront OBJ + MTL pair." },
+      { "flag": "--import-glb IN", "purpose": "Safely validate and inspect a glTF/GLB head mesh (strictly rejects path traversal, OOB indices, and oversized buffers)." },
+      { "flag": "--photo-to-avatar IMG OUT.json [--render-preview OUT.png]", "purpose": "Fit portrait proportions/chromophores and bake delighted UV textures." },
+      { "flag": "--export-splat-ply OUT [PR]", "purpose": "Export standard binary little-endian 3D Gaussian Splats (.ply)." },
+      { "flag": "--render-preview OUT.png [PR] [--skeleton] [--splat] [--procedural] [--photo IMG]", "purpose": "Headless wgpu offscreen render to PNG." },
+      { "flag": "--render-video IMG OUT.mp4 [--script \"...\"] [--wav IN.wav] [--save-frames DIR]", "purpose": "Render H.264/AAC talking-head video via local CUDA safetensors LivePortrait." }
+    ],
+    "http": [],
+    "ipc": [
+      {
+        "channel": "liveportrait_driver.py --daemon (stdin/stdout JSON-lines)",
+        "requests": [
+          { "cmd": "set_source", "fields": ["path: string"] },
+          { "cmd": "frame", "fields": ["pitch_deg", "yaw_deg", "roll_deg", "jaw_open", "smile", "lip_round", "lip_wide", "brow_raise", "brow_furrow", "blink_left", "blink_right", "gaze_x", "gaze_y", "breath"] },
+          { "cmd": "quit", "fields": [] }
+        ],
+        "responses": [
+          { "type": "ready", "fields": ["ready: true", "device: string"] },
+          { "type": "ok", "fields": ["ok: true", "jpeg_b64?: string"] },
+          { "type": "error", "fields": ["ok: false", "error: string"] }
+        ]
+      }
+    ],
+    "storage": [
+      {
+        "format": ".oas.json",
+        "max_bytes": 262144,
+        "schema_version": 1,
+        "deny_unknown_fields": true,
+        "notes": "Supports UTF-8 BOM stripping and backward-compatible defaults for legacy v1 presets."
+      },
+      {
+        "format": "<photo>.landmarks.json",
+        "notes": "Optional companion sidecar specifying normalized [0, 1] portrait landmark coordinates (left_eye, right_eye, nose_tip, mouth_center, chin_y, hairline_y, face_center, face_half_w, face_half_h, mouth_half_w)."
+      }
+    ]
+  },
+  "data_shapes": [
+    { "name": "AvatarPreset", "fields": ["schema_version", "name", "shape", "appearance", "props", "mood", "voice"] },
+    { "name": "ShapeParams", "fields": ["head_width", "head_height", "jaw_width", "chin_length", "cheekbone_fullness", "nose_length", "nose_width", "eye_spacing", "eye_size", "lip_fullness", "ear_size", "neck_length"], "range": "[-1.0, 1.0]" },
+    { "name": "AppearanceParams", "fields": ["skin_rgb", "eye_rgb", "lip_rgb", "brow_rgb", "blush", "lighting", "background_rgb", "skin_roughness", "skin_sss", "pore_detail", "wrinkle_intensity", "freckles", "melanin_variation", "eye_wetness", "hdr_exposure"] },
+    { "name": "PropsParams", "fields": ["hair_style", "hair_rgb", "eyewear", "eyewear_rgb", "headwear", "headwear_rgb", "facial_hair"] },
+    { "name": "MoodParams", "fields": ["preset", "smile", "frown", "brow_raise", "brow_furrow", "blink_left", "blink_right", "gaze_x", "gaze_y", "jaw_open", "lip_pucker", "head_nod", "head_tilt", "auto_blink", "idle_sway", "cursor_gaze"] },
+    { "name": "VoiceParams", "fields": ["script", "speech_rate", "pitch_scale", "quiet", "voice_name", "volume"] }
+  ],
+  "error_semantics": [
+    "All external parsers return explicit errors without panicking on truncated, malformed, non-finite, out-of-bounds, or path-escaping inputs.",
+    "Broken stdout pipes on CLI codec output exit cleanly with status 0.",
+    "Model checkpoints are loaded exclusively via safetensors (no pickle torch.load)."
+  ],
+  "acceptance_cases": [
+    { "id": "preset_roundtrip", "expect": "Canonical JSON encode/decode is deterministic and rejects unknown fields, wrong schema_version, NaN, and out-of-range values." },
+    { "id": "gltf_security", "expect": "External buffer URIs with .., absolute paths, UNC prefixes, or schemes are rejected; out-of-bounds triangle indices return Err without panicking." },
+    { "id": "cc0_bilateral_morphs", "expect": "All 12 CC0 facial morph targets deform both left and right sides symmetrically." },
+    { "id": "skeletal_glb_complete", "expect": "Exported 163-bone GLB includes body, eyes, teeth, tongue, brows, lashes, hair, shirt, and embedded PNG baseColorTextures." },
+    { "id": "liveportrait_safetensors_polarity", "expect": "LivePortrait loads .safetensors only, uses explicit kp_source/kp_driving kwargs, runs eye/lip retargeting before stitching, closes eyelids on blink, and opens mouth naturally on speech." }
+  ],
+  "sanitization_audit": {
+    "clean_room_safe": true,
+    "violations": 0
+  }
+}

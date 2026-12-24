@@ -1,0 +1,26 @@
+[workspace]
+members = [".", "crates/oas-plugin-sdk"]
+
+[package]
+name = "open-avatar-studio"
+version = "0.3.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Clean-room pure-Rust 3D talking-head character studio"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[dependencies]
+eframe = { version = "0.36", default-features = false, features = ["default_fonts", "wgpu", "accesskit", "links"] }
+egui = "0.36"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rfd = "0.17"
+rodio = { version = "0.20", default-features = false, features = ["wav"] }
+cpal = "0.15"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp", "hdr", "tga"] }
+pollster = "1"
+oas-plugin-sdk = { path = "crates/oas-plugin-sdk" }
+wasmtime = { version = "52", default-features = false, features = ["cranelift", "runtime", "std"] }
+ureq = { version = "3", default-features = false, features = ["rustls", "json"] }

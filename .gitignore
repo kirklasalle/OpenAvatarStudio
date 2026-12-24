@@ -1,0 +1,28 @@
+# Rust build output
+app/target/
+
+# Python caches & virtual environments
+**/__pycache__/
+**/*.pyc
+.venv/
+venv/
+
+# Legacy unsafe PyTorch pickle checkpoints (safetensors are used instead)
+app/assets/models/liveportrait/**/*.pth
+
+# Downloaded LivePortrait safetensors checkpoints (fetched & SHA-256 verified by app/scripts/setup_liveportrait.py)
+app/assets/models/liveportrait/**/*.safetensors
+
+# Clean-room Room 1 isolation guards
+*.bid/
+room1-*
+checks/room1-*
+checks/walk-*
+checks/spec-compile-params.json
+
+# Temporary render / mux artifacts
+*.tmp.*
+*.silent.mp4
+
+# Locally installed runtime plugins (may include proprietary .wasm bundles)
+app/plugins/

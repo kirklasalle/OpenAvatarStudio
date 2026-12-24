@@ -1,0 +1,33 @@
+MIT License Notice — Code & Visualization Design from xray-mirror
+=================================================================
+
+Portions of OpenAvatarStudio's anatomical X-Ray visualization design—specifically
+the Fresnel rim X-Ray shader math, multi-layer additive gain normalization,
+cut-plane/cursor-lens reveal behavior, 26-point anatomical callout label anchor
+mapping, and hysteresis-smoothed two-column label layout algorithm—were ported
+from `Hashem-Al-Ghaili/xray-mirror` (https://github.com/Hashem-Al-Ghaili/xray-mirror)
+into pure safe Rust and WGSL.
+
+Original License Text:
+
+MIT License
+
+Copyright (c) 2026 Hashem Al-Ghaili
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

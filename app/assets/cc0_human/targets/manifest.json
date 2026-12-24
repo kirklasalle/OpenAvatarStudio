@@ -1,0 +1,29 @@
+{
+  "head_width": "head/head-scale-horiz-incr.target",
+  "head_height": "head/head-scale-vert-incr.target",
+  "jaw_width": "chin/chin-width-incr.target",
+  "chin_length": "chin/chin-height-incr.target",
+  "cheekbone_fullness": [
+    "cheek/l-cheek-bones-incr.target",
+    "cheek/r-cheek-bones-incr.target"
+  ],
+  "nose_length": "nose/nose-scale-vert-incr.target",
+  "nose_width": "nose/nose-scale-horiz-incr.target",
+  "eye_spacing": [
+    "eyes/l-eye-trans-out.target",
+    "eyes/r-eye-trans-out.target"
+  ],
+  "eye_size": [
+    "eyes/l-eye-scale-incr.target",
+    "eyes/r-eye-scale-incr.target"
+  ],
+  "lip_fullness": [
+    "mouth/mouth-upperlip-height-incr.target",
+    "mouth/mouth-lowerlip-height-incr.target"
+  ],
+  "ear_size": [
+    "ears/l-ear-scale-incr.target",
+    "ears/r-ear-scale-incr.target"
+  ],
+  "neck_length": "neck/neck-scale-vert-incr.target"
+}

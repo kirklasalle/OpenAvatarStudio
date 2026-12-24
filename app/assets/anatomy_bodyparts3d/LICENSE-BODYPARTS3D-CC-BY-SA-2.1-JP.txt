@@ -1,0 +1,34 @@
+BodyParts3D Anatomy Models — License & Attribution
+====================================================
+
+The 3D adult human head and post-cranial anatomy meshes packaged in this
+directory (`head_anatomy.bin`, `head_anatomy_meta.json`, `body_segments.bin`,
+and `body_segments_meta.json`) are derived from **BodyParts3D**:
+
+  BodyParts3D, © The Database Center for Life Science (DBCLS)
+  Project URL: https://lifesciencedb.jp/bp3d/
+  Original Publication: Mitsuhashi et al., Nucleic Acids Research 37 (2009),
+                        D782–D785 (DOI: 10.1093/nar/gkn613)
+  License: Creative Commons Attribution-ShareAlike 2.1 Japan (CC BY-SA 2.1 JP)
+  License URL: https://creativecommons.org/licenses/by-sa/2.1/jp/deed.en
+
+Modifications:
+  1. Head anatomy (`head_anatomy.bin`, 105,695 verts / 210,499 tris): simplified
+     and re-aligned for real-time facial visualization by Hashem Al-Ghaili in
+     `xray-mirror` (https://github.com/Hashem-Al-Ghaili/xray-mirror, MIT code),
+     then extracted (head meshes only: `cranium`, `jaw`, `cerebrum`, `hindbrain`,
+     `muscles`, `eyes`, `skin` contour) with 4-byte alignment for native Rust/wgpu.
+  2. Post-cranial 220-bone skeleton (`body_segments.bin`, 93,036 tris across
+     17 articulated segments): sourced from BodyParts3D 3.0 via
+     `Kevin-Mattheus-Moerman/BodyParts3D` and `organui/skeleton-3d`
+     (https://github.com/organui/skeleton-3d, MIT code / CC BY-SA 2.1 JP data),
+     quantized into 17 rigid segments by `Kinect-Omni-Suite`
+     (`tools/pack_body_segments.py`, MIT code), and rotated 180° around +Y at
+     load time in OpenAvatarStudio to align with +Z forward coordinates.
+
+Under CC BY-SA 2.1 Japan, you may share and adapt these anatomy meshes provided
+you give appropriate credit, indicate changes made, and distribute any modified
+or derivative meshes under the same or a compatible ShareAlike license.
+
+These meshes are kept isolated in `assets/anatomy_bodyparts3d/` separately from
+OpenAvatarStudio's Rust/WGSL code (MIT OR Apache-2.0) and CC0 MakeHuman assets.

@@ -1,0 +1,9 @@
+Public Domain Artwork Reproduction
+
+The bundled sample portrait (`sample_portrait.jpg`) is a digital reproduction of
+Leonardo da Vinci's "Mona Lisa" (c. 1503–1506), which is in the public domain
+worldwide. This file was fetched from the MIT-licensed `KwaiVGI/LivePortrait`
+example assets (`assets/examples/source/s9.jpg`).
+
+It is NOT part of the MakeHuman CC0 1.0 character assets in `assets/cc0_human/`
+and is kept separate here for accurate provenance and attribution.
