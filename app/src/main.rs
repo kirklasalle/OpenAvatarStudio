@@ -19,10 +19,13 @@ mod neural_video;
 mod pbr_textures;
 mod photo_to_avatar;
 mod plugins;
+mod script_director;
 mod secrets;
 mod skeleton;
 mod ui;
+mod vision;
 mod voice_io;
+mod vram_orchestrator;
 mod wgpu_renderer;
 
 use anatomy::{
@@ -564,18 +567,101 @@ fn main() -> ExitCode {
                     return ExitCode::SUCCESS;
                 }
             }
+            "--direct-script" => {
+                let Some(raw_script) = args.get(2) else {
+                    eprintln!("error: --direct-script requires a script string [--out timeline.json] [--fps 25]");
+                    return ExitCode::from(2);
+                };
+                let fps = args
+                    .iter()
+                    .position(|a| a == "--fps")
+                    .and_then(|i| args.get(i + 1))
+                    .and_then(|s| s.parse::<f32>().ok())
+                    .unwrap_or(25.0)
+                    .clamp(10.0, 60.0);
+                let out_path = args
+                    .iter()
+                    .position(|a| a == "--out")
+                    .and_then(|i| args.get(i + 1))
+                    .map(PathBuf::from);
+                let preset = AvatarPreset::default();
+                let perf = script_director::parse_directed_script(
+                    raw_script,
+                    preset.mood.preset,
+                    preset.voice.speech_rate,
+                );
+                let frames = script_director::build_directed_neural_timeline(
+                    &perf,
+                    &preset.mood,
+                    fps,
+                    true,
+                    None,
+                );
+                println!(
+                    "Directed script: {} beat(s), {} frames @ {:.1} FPS",
+                    perf.beats.len(),
+                    frames.len(),
+                    fps
+                );
+                for (i, b) in perf.beats.iter().enumerate() {
+                    println!(
+                        "  Beat {}: [{}] gaze=[{:+.2},{:+.2}] nod={:.2} shake={:.2} pause={:.2}s — \"{}\"",
+                        i + 1,
+                        b.mood.label(),
+                        b.gaze_offset[0],
+                        b.gaze_offset[1],
+                        b.nod_amount,
+                        b.shake_amount,
+                        b.pause_after_secs,
+                        b.text
+                    );
+                }
+                if let Some(out) = out_path {
+                    let payload = serde_json::json!({
+                        "fps": fps,
+                        "performance": perf,
+                        "frames": frames,
+                    });
+                    match serde_json::to_string_pretty(&payload)
+                        .map_err(|e| e.to_string())
+                        .and_then(|s| std::fs::write(&out, s).map_err(|e| e.to_string()))
+                    {
+                        Ok(()) => println!("saved directed timeline -> {}", out.display()),
+                        Err(e) => {
+                            eprintln!("error: {e}");
+                            return ExitCode::from(1);
+                        }
+                    }
+                }
+                return ExitCode::SUCCESS;
+            }
             "--render-video" => {
                 let (Some(src_str), Some(out_str)) = (args.get(2), args.get(3)) else {
                     eprintln!("error: --render-video requires <PORTRAIT> <OUT.mp4> [--script \"...\"] [--wav <IN.wav>] [--save-frames <DIR>]");
                     return ExitCode::from(2);
                 };
                 let preset = AvatarPreset::default();
-                let script = args
+                let direct_script_arg = args
                     .iter()
-                    .position(|a| a == "--script")
+                    .position(|a| a == "--direct-script")
                     .and_then(|i| args.get(i + 1))
-                    .cloned()
-                    .unwrap_or_else(|| preset.voice.script.clone());
+                    .cloned();
+                let directed_perf = direct_script_arg.as_deref().map(|s| {
+                    script_director::parse_directed_script(
+                        s,
+                        preset.mood.preset,
+                        preset.voice.speech_rate,
+                    )
+                });
+                let script = if let Some(perf) = &directed_perf {
+                    perf.clean_full_script.clone()
+                } else {
+                    args.iter()
+                        .position(|a| a == "--script")
+                        .and_then(|i| args.get(i + 1))
+                        .cloned()
+                        .unwrap_or_else(|| preset.voice.script.clone())
+                };
                 let wav_opt = args
                     .iter()
                     .position(|a| a == "--wav")
@@ -612,7 +698,15 @@ fn main() -> ExitCode {
                     ) {
                         Ok(sapi) => {
                             let tmp_opt = ScopedTempFile::create_with_bytes("cli_sapi", "wav", &sapi.wav_bytes).ok();
-                            let fr = if let Ok(env) = lipsync::load_wav_envelope(&sapi.wav_bytes) {
+                            let fr = if let Some(perf) = &directed_perf {
+                                script_director::build_directed_neural_timeline(
+                                    perf,
+                                    &preset.mood,
+                                    fps,
+                                    true,
+                                    Some(sapi.duration_secs),
+                                )
+                            } else if let Ok(env) = lipsync::load_wav_envelope(&sapi.wav_bytes) {
                                 build_timeline_from_wav(&env, &preset.mood, fps, true, None)
                             } else {
                                 build_timeline_from_visemes(&sapi.timeline, &preset.mood, fps, true, None)
@@ -627,8 +721,19 @@ fn main() -> ExitCode {
                         }
                         Err(e) => {
                             eprintln!("warning: SAPI unavailable ({e}); rendering silent viseme timeline");
-                            let tl = lipsync::build_viseme_timeline(&script, preset.voice.speech_rate);
-                            (build_timeline_from_visemes(&tl, &preset.mood, fps, true, None), None)
+                            let fr = if let Some(perf) = &directed_perf {
+                                script_director::build_directed_neural_timeline(
+                                    perf,
+                                    &preset.mood,
+                                    fps,
+                                    true,
+                                    None,
+                                )
+                            } else {
+                                let tl = lipsync::build_viseme_timeline(&script, preset.voice.speech_rate);
+                                build_timeline_from_visemes(&tl, &preset.mood, fps, true, None)
+                            };
+                            (fr, None)
                         }
                     }
                 };
@@ -1077,7 +1182,8 @@ fn main() -> ExitCode {
                 println!("                                                       --skin-opacity F, --skeleton-opacity F, --glow F,");
                 println!("                                                       --glow-color R,G,B, --rot P,Y,R, --rig-wireframe, --splat, --procedural,");
                 println!("                                                       --plugin-off, --plugin-preset ID, --plugin-set K=V, --plugin-time SEC)");
-                println!("  open-avatar-studio --render-video IMG OUT.mp4        LivePortrait CUDA H.264/AAC (--script, --wav, --save-frames)");
+                println!("  open-avatar-studio --direct-script STR [--out JSON]  Choreograph multi-beat timeline (--fps 25)");
+                println!("  open-avatar-studio --render-video IMG OUT.mp4        LivePortrait CUDA H.264/AAC (--script, --direct-script, --wav, --save-frames)");
                 println!("  open-avatar-studio --print-default                   Print default .oas.json preset");
                 return ExitCode::SUCCESS;
             }

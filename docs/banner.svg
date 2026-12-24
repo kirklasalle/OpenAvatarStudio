@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 280" width="1200" height="280" role="img" aria-label="OpenAvatarStudio v0.3.0 — Pure-Rust 3D Skeletal, Neural Video & Cognitive Avatar Studio">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0B111E"/>
+      <stop offset="55%" stop-color="#111C31"/>
+      <stop offset="100%" stop-color="#172844"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#4FA8FF"/>
+      <stop offset="50%" stop-color="#6EE7C8"/>
+      <stop offset="100%" stop-color="#7C9BFF"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="84%" cy="50%" r="34%">
+      <stop offset="0%" stop-color="#4FA8FF" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#4FA8FF" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <rect width="1200" height="280" rx="16" fill="url(#bg)"/>
+  <rect width="1200" height="280" rx="16" fill="url(#glow)"/>
+  <rect x="1" y="1" width="1198" height="278" rx="15" fill="none" stroke="#284066" stroke-width="1.5"/>
+
+  <!-- Subtle wireframe / mesh accent -->
+  <g stroke="#4FA8FF" stroke-opacity="0.20" stroke-width="1.2" fill="none">
+    <ellipse cx="1010" cy="140" rx="92" ry="112"/>
+    <ellipse cx="1010" cy="140" rx="60" ry="112"/>
+    <ellipse cx="1010" cy="140" rx="92" ry="44"/>
+    <line x1="918" y1="140" x2="1102" y2="140"/>
+    <line x1="1010" y1="28" x2="1010" y2="252"/>
+    <polyline points="845,212 918,176 962,92 1010,60 1058,92 1102,176 1148,140"/>
+  </g>
+  <g fill="#6EE7C8" fill-opacity="0.72">
+    <circle cx="962" cy="92" r="3.2"/>
+    <circle cx="1010" cy="60" r="3.5"/>
+    <circle cx="1058" cy="92" r="3.2"/>
+    <circle cx="918" cy="176" r="2.8"/>
+    <circle cx="1102" cy="176" r="2.8"/>
+    <circle cx="1010" cy="140" r="3.0"/>
+  </g>
+
+  <!-- Accent bar -->
+  <rect x="64" y="64" width="68" height="4" rx="2" fill="url(#accent)"/>
+
+  <!-- Version pill -->
+  <rect x="148" y="54" width="76" height="24" rx="12" fill="#182C4A" stroke="#3B6AA3" stroke-width="1"/>
+  <text x="186" y="70" text-anchor="middle" font-family="Segoe UI, Inter, system-ui, -apple-system, sans-serif" font-size="12" font-weight="600" fill="#8ED0FF">v0.3.0</text>
+
+  <!-- Wordmark -->
+  <text x="64" y="136" font-family="Segoe UI, Inter, system-ui, -apple-system, sans-serif" font-size="56" font-weight="700" letter-spacing="-1.2" fill="#F1F6FF">Open<tspan fill="url(#accent)">Avatar</tspan>Studio</text>
+
+  <!-- Subtitle -->
+  <text x="64" y="178" font-family="Segoe UI, Inter, system-ui, -apple-system, sans-serif" font-size="20" font-weight="400" fill="#A9BEDB">Pure-Rust 3D Skeletal, Neural Video &amp; Cognitive Avatar Studio</text>
+
+  <!-- Feature tags -->
+  <g font-family="Segoe UI, Inter, system-ui, -apple-system, sans-serif" font-size="12.5" font-weight="500" fill="#CBE1FA">
+    <rect x="64" y="206" width="152" height="26" rx="6" fill="#14233C" stroke="#2D4A73"/>
+    <text x="140" y="223" text-anchor="middle">163-Bone CC0 PBR</text>
+    <rect x="228" y="206" width="166" height="26" rx="6" fill="#14233C" stroke="#2D4A73"/>
+    <text x="311" y="223" text-anchor="middle">LivePortrait CUDA</text>
+    <rect x="406" y="206" width="180" height="26" rx="6" fill="#14233C" stroke="#2D4A73"/>
+    <text x="496" y="223" text-anchor="middle">WASM + LLM Plugins</text>
+    <rect x="598" y="206" width="164" height="26" rx="6" fill="#14233C" stroke="#2D4A73"/>
+    <text x="680" y="223" text-anchor="middle">unsafe_code = forbid</text>
+  </g>
+</svg>

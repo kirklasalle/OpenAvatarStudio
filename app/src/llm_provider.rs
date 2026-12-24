@@ -5,6 +5,7 @@
 //! barge-in cancellation (`turn_generation`).
 
 use crate::secrets::SecretProvider;
+use crate::vision::ImageAttachment;
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader};
 use std::sync::Arc;
@@ -94,6 +95,72 @@ pub enum ChatRole {
 pub struct ChatMessage {
     pub role: ChatRole,
     pub content: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<ImageAttachment>,
+}
+
+impl ChatMessage {
+    pub fn text(role: ChatRole, content: impl Into<String>) -> Self {
+        Self {
+            role,
+            content: content.into(),
+            images: Vec::new(),
+        }
+    }
+}
+
+pub fn format_openai_message_json(m: &ChatMessage) -> serde_json::Value {
+    if m.images.is_empty() {
+        return serde_json::json!({ "role": m.role, "content": m.content });
+    }
+    let mut parts = vec![serde_json::json!({ "type": "text", "text": m.content })];
+    for img in &m.images {
+        parts.push(serde_json::json!({
+            "type": "image_url",
+            "image_url": { "url": img.data_uri() }
+        }));
+    }
+    serde_json::json!({ "role": m.role, "content": parts })
+}
+
+pub fn format_anthropic_message_json(m: &ChatMessage) -> serde_json::Value {
+    if m.images.is_empty() {
+        return serde_json::json!({ "role": m.role, "content": m.content });
+    }
+    let mut parts: Vec<serde_json::Value> = m
+        .images
+        .iter()
+        .map(|img| {
+            serde_json::json!({
+                "type": "image",
+                "source": {
+                    "type": "base64",
+                    "media_type": img.mime_type,
+                    "data": img.base64_data,
+                }
+            })
+        })
+        .collect();
+    parts.push(serde_json::json!({ "type": "text", "text": m.content }));
+    serde_json::json!({ "role": m.role, "content": parts })
+}
+
+pub fn format_gemini_content_json(m: &ChatMessage) -> serde_json::Value {
+    let role = if m.role == ChatRole::Assistant {
+        "model"
+    } else {
+        "user"
+    };
+    let mut parts = vec![serde_json::json!({ "text": m.content })];
+    for img in &m.images {
+        parts.push(serde_json::json!({
+            "inlineData": {
+                "mimeType": img.mime_type,
+                "data": img.base64_data,
+            }
+        }));
+    }
+    serde_json::json!({ "role": role, "parts": parts })
 }
 
 #[derive(Debug, Clone, Default)]
@@ -320,7 +387,7 @@ fn run_llm_stream(
                     if m.role == ChatRole::System {
                         system_parts.push(m.content.as_str());
                     } else {
-                        msgs.push(serde_json::json!({ "role": m.role, "content": m.content }));
+                        msgs.push(format_anthropic_message_json(m));
                     }
                 }
                 let mut body = serde_json::json!({
@@ -352,15 +419,7 @@ fn run_llm_stream(
                     if m.role == ChatRole::System {
                         system_parts.push(m.content.as_str());
                     } else {
-                        let role = if m.role == ChatRole::Assistant {
-                            "model"
-                        } else {
-                            "user"
-                        };
-                        contents.push(serde_json::json!({
-                            "role": role,
-                            "parts": [{ "text": m.content }]
-                        }));
+                        contents.push(format_gemini_content_json(m));
                     }
                 }
                 let mut body = serde_json::json!({
@@ -385,9 +444,11 @@ fn run_llm_stream(
             }
             _ => {
                 let url = format!("{base}/chat/completions");
+                let formatted_msgs: Vec<serde_json::Value> =
+                    req.messages.iter().map(format_openai_message_json).collect();
                 let body = serde_json::json!({
                     "model": req.model,
-                    "messages": req.messages,
+                    "messages": formatted_msgs,
                     "temperature": req.temperature.clamp(0.0, 2.0),
                     "max_tokens": req.max_tokens.clamp(64, 8192),
                     "stream": true,
@@ -496,5 +557,32 @@ mod tests {
         );
         assert_eq!(ch.flush().as_deref(), Some("And"));
         assert!(ch.flush().is_none());
+    }
+
+    #[test]
+    fn multimodal_message_formatters_preserve_text_only_and_attach_images() {
+        let txt = ChatMessage::text(ChatRole::User, "Hello");
+        assert_eq!(format_openai_message_json(&txt)["content"], "Hello");
+
+        let mut vis = ChatMessage::text(ChatRole::User, "Check lighting");
+        vis.images.push(ImageAttachment {
+            mime_type: "image/jpeg".to_string(),
+            base64_data: "AAAA".to_string(),
+            width: 320,
+            height: 320,
+            label: "viewport".to_string(),
+        });
+        assert_eq!(
+            format_openai_message_json(&vis)["content"][1]["image_url"]["url"],
+            "data:image/jpeg;base64,AAAA"
+        );
+        assert_eq!(
+            format_anthropic_message_json(&vis)["content"][0]["source"]["type"],
+            "base64"
+        );
+        assert_eq!(
+            format_gemini_content_json(&vis)["parts"][1]["inlineData"]["mimeType"],
+            "image/jpeg"
+        );
     }
 }

@@ -1,3 +1,13 @@
+<p align="center">
+  <img src="docs/banner.svg" alt="OpenAvatarStudio v0.3.0 Banner" width="100%">
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Rust-2024%20%7C%20unsafe__code%20%3D%20forbid-4FA8FF?style=flat-square&logo=rust&logoColor=white" alt="Rust 2024">
+  <img src="https://img.shields.io/badge/Release-v0.3.0-6EE7C8?style=flat-square" alt="v0.3.0">
+  <img src="https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-7C9BFF?style=flat-square" alt="MIT or Apache-2.0">
+</p>
+
 # OpenAvatarStudio v0.3.0
 
 An original, clean-room, pure-Rust (`unsafe_code = "forbid"`) 3D talking-head, neural video & cognitive avatar studio combining:
@@ -19,11 +29,12 @@ An original, clean-room, pure-Rust (`unsafe_code = "forbid"`) 3D talking-head, n
   - Properly ordered pipeline (`retarget_eye` → `retarget_lip` → `stitch` → `warping_module(f_s, kp_source=x_s, kp_driving=x_d)`), finite input clamping, asymmetric wink support, stderr diagnostics capture, cooperative render cancellation, and audio-synced lip-sync driven by Windows SAPI TTS (rate + SSML pitch) or PCM WAV audio.
   - Python interpreter discovery checks `OAS_PYTHON_EXE`, bundled `.venv`, then registered `%SystemRoot%\py.exe -0p` entries (skipping unprivileged root-drive `X:\Python*` paths).
 - **Pillar 3 — Cognitive LLM, Studio Copilot & Local Voice I/O Plugin System (`docs/LLM_PLUGIN_ARCHITECTURE.md`):**
-  - **3-Plane Async Architecture** (Phases 1–3 implemented; see [docs/LLM_PLUGIN_ARCHITECTURE.md](docs/LLM_PLUGIN_ARCHITECTURE.md)): zero `tokio` bloat, running on dedicated `std::thread` workers + bounded `mpsc` channels with `ureq` + `rustls` SSE streaming and `unsafe_code = "forbid"`.
+  - **3-Plane Async Architecture** (Phases 1–4 implemented; see [docs/LLM_PLUGIN_ARCHITECTURE.md](docs/LLM_PLUGIN_ARCHITECTURE.md)): zero `tokio` bloat, running on dedicated `std::thread` workers + bounded `mpsc` channels with `ureq` + `rustls` SSE streaming and `unsafe_code = "forbid"`.
   - **Local-First `llama-server` Runtime & LLM Library Manager (`llm_runtime.rs`, `llm_library.rs`):** loopback-only `127.0.0.1:0` daemon with ephemeral 256-bit `LLAMA_API_KEY`, `--cache-reuse`, pure-Rust GGUF v2/v3 header parser, hardware-aware **Fit Advisor** (`Full GPU`, `Hybrid`, `CPU Only`, `Exceeds RAM`), curated starter catalog, BYO `.gguf` import, and read-only Ollama / LM Studio folder scanning.
   - **Unified Provider Router & Host Secrets Vault (`llm_provider.rs`, `secrets.rs`):** OpenAI-compatible SSE (`llama-server`, Ollama, LM Studio, OpenAI, custom) + native Gemini & Anthropic adapters; API keys live strictly in env vars (`OAS_*_API_KEY`) or Windows DPAPI (`CurrentUser`), never in `.oas.json`.
   - **`oas-plugin-sdk` v2 & Sandboxed Cognitive WASM Host (`cognitive_host.rs`, `copilot.rs`):** backward-compatible additive `CognitiveGazeSignals` → HCEP bridge, 64 MiB memory-capped & fuel-metered cognitive `.wasm` host with SHA-256 verification and 4 narrow `"oas_cognitive"` hostcalls, built-in open-source reference agent, single-pass streaming inline directive parser (`[mood:...]`, `[nod]`, `[gaze:...]`, `[copilot:{...}]`), and validated **Studio Copilot** with 350 ms smooth interpolation and 32-step Undo/Redo.
   - **High-Efficiency Local Voice Loop (`voice_io.rs`, `audio.rs`, `lipsync.rs`):** `cpal` mic capture, built-in `EnergyZcrVad` with adaptive noise floor & **Echo Guard** (+9.5 dB while speaking), local CPU `whisper.cpp` STT (`0 MiB VRAM` on `<8 GB` GPUs), pluggable gapless TTS (`PersistentSapiWorker`, `Kokoro-82M` / `Piper` ONNX CPU with IPA/ARPAbet phoneme-aligned 22-visemes, optional OpenAI-compat TTS), and `<30 ms` atomic barge-in cancellation.
+  - **VRAM Auto-Orchestrator, ScriptDirector & Opt-In Vision (`vram_orchestrator.rs`, `script_director.rs`, `vision.rs`):** automatic `llama-server` ↔ `LivePortraitDaemon` CUDA VRAM handoff on `<8 GB` GPUs (demote/unload, release, restore) with full co-residency on `≥8 GB` GPUs; `--direct-script` multi-beat choreography for `--render-video`; and **strictly opt-in** (off by default) single-turn multimodal vision (`Snap Viewport` / `Attach Image`, JPEG-downscaled, zero background retention).
 - **Procedural 52-ARKit & 3DGS Engines:**
   - Procedural 52-ARKit anatomical head fallback (multi-core parallelized `1K`/`2K`/`4K` skin synthesis with interactive drag debouncing), hardened custom `.glb`/`.gltf` head importer, Photo-to-Avatar 3DMM fitting & SH delighting UV baker (supporting optional `<photo>.landmarks.json` sidecar files), real-time EWA `wgpu` **3D Gaussian Splatting (3DGS)** with camera-accurate specular lighting and CC0 texture sampling, and classic CPU painter fallback.
 
@@ -97,6 +108,9 @@ Run from `app\` (after `cargo build --release`):
 .\target\release\open-avatar-studio.exe --copilot "warm lighting, happy smile, round glasses" --out fitted.oas.json
 .\target\release\open-avatar-studio.exe --copilot "custom" --copilot-json '{"op":"patch_appearance","lighting":"Warm"}' --in preset.oas.json --out fitted.oas.json
 
+# Choreograph a multi-beat LivePortrait performance timeline
+.\target\release\open-avatar-studio.exe --direct-script "[mood:happy] Hello Kirk! [nod] [pause:250ms] [mood:skeptical gaze:up_left] Checking VRAM." --out timeline.json --fps 25
+
 # Headless wgpu renders (CC0 163-bone PBR, Multi-View Neural Lift, Cephalometrics, WASM Gaze Plugin, X-Ray/Cutaways, 3DGS)
 .\target\release\open-avatar-studio.exe --render-preview cc0-skeletal-pbr.png
 .\target\release\open-avatar-studio.exe --render-preview lifted-cc0.png --neural-lift assets\samples\sample_portrait.jpg --metrics-json metrics.json
@@ -111,6 +125,7 @@ Run from `app\` (after `cargo build --release`):
 
 # Local CUDA LivePortrait (.safetensors) H.264/AAC talking-head video export
 .\target\release\open-avatar-studio.exe --render-video assets\samples\sample_portrait.jpg talking.mp4 --script "Hello Kirk!" --save-frames video_frames
+.\target\release\open-avatar-studio.exe --render-video assets\samples\sample_portrait.jpg directed.mp4 --direct-script "[mood:happy] Hello Kirk! [nod] [pause:250ms] [mood:skeptical gaze:up_left] Ready to render."
 ```
 
 ## Clean-Room & License

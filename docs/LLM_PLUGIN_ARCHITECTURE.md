@@ -1,6 +1,6 @@
 # OpenAvatarStudio — LLM & Cognitive Plugin Architecture Specification
 
-> **Status:** Finalized Blueprint (Design Only — Pre-Implementation)
+> **Status:** Implemented (Phases 1–4)
 > **Target Baseline:** OpenAvatarStudio v0.3.0 (`app/Cargo.toml`, `oas-plugin-sdk` API v1)
 > **License:** Dual-licensed `MIT OR Apache-2.0` for all host, SDK, and built-in default cognitive plugin code; third-party and proprietary plugins load externally from gitignored `plugins/<id>/` under their own licenses.
 

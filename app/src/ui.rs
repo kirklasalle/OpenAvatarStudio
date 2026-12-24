@@ -60,11 +60,13 @@ use crate::photo_to_avatar::{
 use crate::plugins::{PluginHost, seed_from_name};
 use crate::secrets::{SecretSource, SecretVault};
 use crate::skeleton::BoneSegment;
+use crate::vision::{DEFAULT_VISION_MAX_DIM, ImageAttachment, load_image_attachment_from_path};
 use crate::voice_io::{
     MicCaptureHandle, MicCaptureMode, MicEvent, SttBackendKind, SttResult, TtsBackendKind,
     TtsSynthConfig, VoiceRuntimeStatus, VoiceTtsEngine, detect_voice_runtimes, list_input_devices,
     transcribe_openai_compat, transcribe_whisper_cpp,
 };
+use crate::vram_orchestrator::{VramOrchestrator, VramTransitionAction, plan_vram_transition};
 use crate::wgpu_renderer::{
     AvatarPaintCallback, camera_view_proj, init_egui_wgpu_engine, render_avatar_headless_png,
 };
@@ -216,6 +218,11 @@ struct MindState {
     last_stt_ms: u64,
     last_tts_ms: u64,
     last_tts_label: String,
+    vram_orchestrator: VramOrchestrator,
+    vision_enabled: bool,
+    pending_vision_image: Option<ImageAttachment>,
+    vision_snap_rx: Option<Receiver<Result<ImageAttachment, String>>>,
+    vision_snap_busy: bool,
 }
 
 impl MindState {
@@ -322,6 +329,11 @@ impl MindState {
             last_stt_ms: 0,
             last_tts_ms: 0,
             last_tts_label: "SAPI".to_string(),
+            vram_orchestrator: VramOrchestrator::default(),
+            vision_enabled: false,
+            pending_vision_image: None,
+            vision_snap_rx: None,
+            vision_snap_busy: false,
         }
     }
 
@@ -965,6 +977,9 @@ impl StudioApp {
             "Running fast single-photo lift → 163-bone CC0 PBR...".to_string()
         };
         self.status_message = self.neural_status.clone();
+        if !self.neural_lift_busy && use_cuda && self.lp_available {
+            self.sync_vram_orchestrator_for(RenderBackend::NeuralVideoAvatar);
+        }
         let do_cuda = use_cuda && self.lp_available;
         std::thread::spawn(move || {
             let res = if do_cuda {
@@ -1001,6 +1016,7 @@ impl StudioApp {
         if self.neural_daemon.is_some() || !self.lp_available {
             return;
         }
+        self.sync_vram_orchestrator_for(RenderBackend::NeuralVideoAvatar);
         match LivePortraitDaemon::spawn() {
             Ok(d) => {
                 self.neural_daemon = Some(d);
@@ -1459,10 +1475,9 @@ impl StudioApp {
                         let final_reply = self.mind.streaming_reply.trim().to_string();
                         self.mind.streaming_reply.clear();
                         if !final_reply.is_empty() {
-                            self.mind.chat_messages.push(ChatMessage {
-                                role: ChatRole::Assistant,
-                                content: final_reply,
-                            });
+                            self.mind
+                                .chat_messages
+                                .push(ChatMessage::text(ChatRole::Assistant, final_reply));
                             let turn_badges = std::mem::take(&mut self.mind.streaming_badges);
                             self.mind.chat_badges.push(turn_badges);
                         }
@@ -1487,10 +1502,9 @@ impl StudioApp {
                         self.mind.streaming_badges.clear();
                         self.mind.chunker.clear();
                         self.mind.mind_status = format!("LLM error: {message}");
-                        self.mind.chat_messages.push(ChatMessage {
-                            role: ChatRole::Assistant,
-                            content: format!("[Error] {message}"),
-                        });
+                        self.mind
+                            .chat_messages
+                            .push(ChatMessage::text(ChatRole::Assistant, format!("[Error] {message}")));
                         self.mind.chat_badges.push(Vec::new());
                     }
                 }
@@ -1585,6 +1599,177 @@ impl StudioApp {
                 }
             }
         }
+
+        let mut snap_done: Option<Result<ImageAttachment, String>> = None;
+        if let Some(rx) = &self.mind.vision_snap_rx
+            && let Ok(res) = rx.try_recv()
+        {
+            snap_done = Some(res);
+        }
+        if let Some(res) = snap_done {
+            self.mind.vision_snap_busy = false;
+            self.mind.vision_snap_rx = None;
+            match res {
+                Ok(att) => {
+                    self.mind.mind_status = format!(
+                        "Attached viewport snapshot ({}x{} JPEG — single-turn only).",
+                        att.width, att.height
+                    );
+                    self.mind.pending_vision_image = Some(att);
+                }
+                Err(e) => {
+                    self.mind.mind_status = format!("Viewport snapshot failed: {e}");
+                }
+            }
+        }
+    }
+
+    fn sync_vram_orchestrator_for(&mut self, next_backend: RenderBackend) {
+        let prev = self.mind.vram_orchestrator.last_backend;
+        let llama_running = self.mind.llama_daemon.is_some();
+        let llama_layers = self
+            .mind
+            .vram_orchestrator
+            .active_llama_gpu_layers
+            .unwrap_or(0);
+        let next_fit = self
+            .mind
+            .selected_model_idx
+            .and_then(|i| self.mind.library.models.get(i))
+            .map(|entry| {
+                crate::llm_library::assess_model_fit(
+                    &entry.meta,
+                    &self.mind.hw_caps,
+                    self.mind.hw_profile,
+                    next_backend == RenderBackend::NeuralVideoAvatar,
+                    self.mind.ctx_size,
+                )
+            });
+        let action = plan_vram_transition(
+            &self.mind.hw_caps,
+            self.mind.hw_profile,
+            prev,
+            next_backend,
+            llama_running,
+            llama_layers,
+            next_fit.as_ref(),
+            self.neural_daemon.is_some(),
+            self.mind.vram_orchestrator.auto_handoff,
+        );
+        match action {
+            VramTransitionAction::NoChange => {}
+            VramTransitionAction::ReleaseLivePortrait => {
+                self.neural_daemon = None;
+                self.mind.vram_orchestrator.last_event =
+                    "Released LivePortrait CUDA (~1.2 GB VRAM freed)".to_string();
+                self.mind.library.refresh_fits(
+                    &self.mind.hw_caps,
+                    self.mind.hw_profile,
+                    false,
+                    self.mind.ctx_size,
+                );
+            }
+            VramTransitionAction::DemoteLlamaForLivePortrait {
+                target_gpu_layers,
+                unload_instead,
+            } => {
+                if let Some(mut d) = self.mind.llama_daemon.take() {
+                    let prev_model = d.model_path().to_path_buf();
+                    d.stop();
+                    if unload_instead {
+                        self.mind.vram_orchestrator.suspended_model_idx = self.mind.selected_model_idx;
+                        self.mind.vram_orchestrator.active_llama_gpu_layers = None;
+                        self.mind.vram_orchestrator.last_event =
+                            "Unloaded llama-server for LivePortrait CUDA VRAM headroom".to_string();
+                    } else if let Some(bin) = self.mind.llama_bin_path.clone().or_else(find_llama_server_binary)
+                        && let Ok(restarted) = LlamaServerDaemon::spawn(LlamaServerConfig {
+                            binary_path: bin,
+                            model_path: prev_model,
+                            mmproj_path: None,
+                            ctx_size: self.mind.ctx_size,
+                            n_gpu_layers: target_gpu_layers,
+                            threads: self.mind.hw_caps.cpu_threads.saturating_sub(1).clamp(1, 8),
+                            cache_reuse: 256,
+                        })
+                    {
+                        self.mind.llama_daemon = Some(restarted);
+                        self.mind.vram_orchestrator.active_llama_gpu_layers = Some(target_gpu_layers);
+                        self.mind.vram_orchestrator.last_event = format!(
+                            "Auto-demoted llama-server to ngl={target_gpu_layers} for LivePortrait"
+                        );
+                    }
+                }
+            }
+            VramTransitionAction::RestoreLlamaGpuLayers { target_gpu_layers } => {
+                if let Some(mut d) = self.mind.llama_daemon.take() {
+                    let prev_model = d.model_path().to_path_buf();
+                    d.stop();
+                    if let Some(bin) = self.mind.llama_bin_path.clone().or_else(find_llama_server_binary)
+                        && let Ok(restarted) = LlamaServerDaemon::spawn(LlamaServerConfig {
+                            binary_path: bin,
+                            model_path: prev_model,
+                            mmproj_path: None,
+                            ctx_size: self.mind.ctx_size,
+                            n_gpu_layers: target_gpu_layers,
+                            threads: self.mind.hw_caps.cpu_threads.saturating_sub(1).clamp(1, 8),
+                            cache_reuse: 256,
+                        })
+                    {
+                        self.mind.llama_daemon = Some(restarted);
+                        self.mind.vram_orchestrator.active_llama_gpu_layers = Some(target_gpu_layers);
+                        self.mind.vram_orchestrator.last_event = format!(
+                            "Restored llama-server to ngl={target_gpu_layers} (3D VRAM reclaimed)"
+                        );
+                    }
+                }
+            }
+        }
+        self.mind.vram_orchestrator.last_backend = next_backend;
+    }
+
+    fn action_snap_viewport_for_vision(
+        &mut self,
+        pbr_scene: &Arc<PbrScene>,
+        weights: &BlendshapeWeights,
+    ) {
+        if self.mind.vision_snap_busy || !self.mind.vision_enabled {
+            return;
+        }
+        let scene = Arc::clone(pbr_scene);
+        let appearance = self.preset.appearance.clone();
+        let cam = self.camera;
+        let w = *weights;
+        let photo = self.photo_textures.clone();
+        let photo_blend = self.photo_settings.photo_blend;
+        let (tx, rx) = mpsc::channel();
+        self.mind.vision_snap_rx = Some(rx);
+        self.mind.vision_snap_busy = true;
+        self.mind.mind_status = "Capturing viewport snapshot for single-turn vision...".to_string();
+
+        std::thread::spawn(move || {
+            let res = ScopedTempFile::create_with_bytes("vision_snap", "png", &[])
+                .and_then(|tmp| {
+                    render_avatar_headless_png(
+                        tmp.path(),
+                        320,
+                        320,
+                        &scene,
+                        &appearance,
+                        &cam,
+                        &w,
+                        512,
+                        RenderBackend::PbrWgpu,
+                        None,
+                        1.0,
+                        photo.as_deref(),
+                        photo_blend,
+                        None,
+                        None,
+                    )?;
+                    load_image_attachment_from_path(tmp.path(), DEFAULT_VISION_MAX_DIM)
+                });
+            let _ = tx.send(res);
+        });
     }
 
     fn toggle_mic_capture(&mut self) {
@@ -1738,10 +1923,9 @@ impl StudioApp {
         let partial = self.mind.streaming_reply.trim().to_string();
         self.mind.streaming_reply.clear();
         if !partial.is_empty() {
-            self.mind.chat_messages.push(ChatMessage {
-                role: ChatRole::Assistant,
-                content: format!("{partial} [interrupted]"),
-            });
+            self.mind
+                .chat_messages
+                .push(ChatMessage::text(ChatRole::Assistant, format!("{partial} [interrupted]")));
             self.mind
                 .chat_badges
                 .push(std::mem::take(&mut self.mind.streaming_badges));
@@ -1772,10 +1956,14 @@ impl StudioApp {
         {
             self.apply_cognitive_effects(eff);
         }
-        self.mind.chat_messages.push(ChatMessage {
-            role: ChatRole::User,
-            content: prompt,
-        });
+        let mut user_msg = ChatMessage::text(ChatRole::User, prompt);
+        if self.mind.vision_enabled
+            && let Some(img) = self.mind.pending_vision_image.take()
+        {
+            // Single-turn attachment: immediately consumed so zero background frame retention.
+            user_msg.images.push(img);
+        }
+        self.mind.chat_messages.push(user_msg);
         self.mind.chat_badges.push(Vec::new());
 
         let (base_url, model, api_key) = match self.mind.provider {
@@ -1823,10 +2011,7 @@ impl StudioApp {
             sys.push_str(copilot_system_prompt_fragment());
         }
         if !sys.is_empty() {
-            messages.push(ChatMessage {
-                role: ChatRole::System,
-                content: sys,
-            });
+            messages.push(ChatMessage::text(ChatRole::System, sys));
         }
         let start = self.mind.chat_messages.len().saturating_sub(16);
         messages.extend_from_slice(&self.mind.chat_messages[start..]);
@@ -1884,6 +2069,10 @@ impl StudioApp {
         }) {
             Ok(daemon) => {
                 self.mind.llama_daemon = Some(daemon);
+                self.mind.vram_orchestrator.active_llama_gpu_layers = Some(n_gpu_layers);
+                self.mind.vram_orchestrator.suspended_model_idx = None;
+                self.mind.vram_orchestrator.last_event =
+                    format!("Loaded llama-server (ngl={n_gpu_layers})");
                 self.mind.mind_status = format!(
                     "Loading '{}' (ngl={n_gpu_layers}, ctx={})...",
                     entry.meta.display_name(),
@@ -3455,6 +3644,9 @@ impl StudioApp {
                                         if let Some(mut d) = self.mind.llama_daemon.take() {
                                             d.stop();
                                         }
+                                        self.mind.vram_orchestrator.active_llama_gpu_layers = None;
+                                        self.mind.vram_orchestrator.last_event =
+                                            "Unloaded llama-server daemon".to_string();
                                         self.mind.mind_status =
                                             "Unloaded llama-server daemon.".to_string();
                                     }
@@ -3905,6 +4097,35 @@ impl StudioApp {
                             );
 
                             ui.separator();
+                            ui.label(RichText::new("VRAM Orchestrator & Opt-In Vision").strong());
+                            ui.checkbox(
+                                &mut self.mind.vram_orchestrator.auto_handoff,
+                                "Auto VRAM Handoff (llama-server ↔ LivePortrait)",
+                            );
+                            ui.label(
+                                RichText::new(&self.mind.vram_orchestrator.last_event)
+                                    .size(10.0)
+                                    .color(Color32::from_rgb(168, 198, 224)),
+                            );
+                            if ui
+                                .checkbox(
+                                    &mut self.mind.vision_enabled,
+                                    "Opt-In Multimodal Vision (OFF by default)",
+                                )
+                                .changed()
+                                && !self.mind.vision_enabled
+                            {
+                                self.mind.pending_vision_image = None;
+                            }
+                            if self.mind.vision_enabled {
+                                ui.label(
+                                    RichText::new("Vision ON — single-turn attach only (zero retention)")
+                                        .size(10.0)
+                                        .color(Color32::from_rgb(245, 204, 112)),
+                                );
+                            }
+
+                            ui.separator();
                             ui.label(RichText::new("Persona & Generation").strong());
                             ui.add(
                                 egui::TextEdit::multiline(&mut self.mind.system_prompt)
@@ -3937,7 +4158,12 @@ impl StudioApp {
             });
     }
 
-    fn render_chat_drawer(&mut self, ui: &mut egui::Ui) {
+    fn render_chat_drawer(
+        &mut self,
+        ui: &mut egui::Ui,
+        pbr_scene: &Arc<PbrScene>,
+        weights: &BlendshapeWeights,
+    ) {
         if !self.mind.chat_drawer_open {
             return;
         }
@@ -4083,6 +4309,50 @@ impl StudioApp {
                             self.mind.pending_copilot_actions.clear();
                         }
                     });
+                }
+                if self.mind.vision_enabled {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(
+                            RichText::new("Vision ON")
+                                .strong()
+                                .size(10.5)
+                                .color(Color32::from_rgb(245, 204, 112)),
+                        );
+                        if ui
+                            .add_enabled(!self.mind.vision_snap_busy, egui::Button::new("Snap Viewport"))
+                            .clicked()
+                        {
+                            self.action_snap_viewport_for_vision(pbr_scene, weights);
+                        }
+                        if ui.small_button("Attach Image...").clicked()
+                            && let Some(path) = rfd::FileDialog::new()
+                                .add_filter("Image", &["png", "jpg", "jpeg", "webp"])
+                                .pick_file()
+                        {
+                            match load_image_attachment_from_path(&path, DEFAULT_VISION_MAX_DIM) {
+                                Ok(att) => {
+                                    self.mind.pending_vision_image = Some(att);
+                                }
+                                Err(e) => {
+                                    self.mind.mind_status = format!("Image attach failed: {e}");
+                                }
+                            }
+                        }
+                    });
+                    if let Some(att) = &self.mind.pending_vision_image {
+                        let lbl = att.label.clone();
+                        let (w, h) = (att.width, att.height);
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(format!("[Image: {lbl} ({w}x{h})]"))
+                                    .size(10.0)
+                                    .color(Color32::from_rgb(162, 224, 184)),
+                            );
+                            if ui.small_button("×").clicked() {
+                                self.mind.pending_vision_image = None;
+                            }
+                        });
+                    }
                 }
                 ui.separator();
                 let resp = ui.add(
@@ -4351,7 +4621,10 @@ impl eframe::App for StudioApp {
             self.render_nav_rail(ui);
             self.render_inspector(ui, &weights, &pbr_scene);
         }
-        self.render_chat_drawer(ui);
+        if self.mind.vram_orchestrator.last_backend != self.render_backend {
+            self.sync_vram_orchestrator_for(self.render_backend);
+        }
+        self.render_chat_drawer(ui, &pbr_scene, &weights);
 
         egui::CentralPanel::default()
             .frame(
