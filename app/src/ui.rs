@@ -48,8 +48,9 @@ use crate::neural_lift::{
 };
 use crate::neural_video::{
     DaemonEvent, LivePortraitDaemon, NeuralFrameParams, ScopedTempFile,
-    build_timeline_from_visemes, build_timeline_from_wav, find_sample_portrait,
-    is_liveportrait_available, list_starter_personas, render_talking_video_mp4,
+    build_timeline_from_visemes, build_timeline_from_wav, find_nexusassistant_dir,
+    find_sample_portrait, is_liveportrait_available, list_starter_personas,
+    render_talking_video_mp4,
 };
 use crate::photoreal_portrait::PhotorealPortraitRig;
 use crate::uks::{EpistemicProvenance, UksRelationship, UksStore, UksThing};
@@ -920,9 +921,16 @@ impl StudioApp {
     }
 
     fn action_pick_neural_portrait(&mut self) {
-        if let Some(path) = rfd::FileDialog::new()
-            .add_filter("Portrait Image", &["png", "jpg", "jpeg", "webp", "bmp"])
-            .pick_file()
+        self.action_pick_neural_portrait_in(None);
+    }
+
+    fn action_pick_neural_portrait_in(&mut self, initial_dir: Option<PathBuf>) {
+        let mut dlg = rfd::FileDialog::new()
+            .add_filter("Portrait Image", &["png", "jpg", "jpeg", "webp", "bmp"]);
+        if let Some(dir) = initial_dir {
+            dlg = dlg.set_directory(dir);
+        }
+        if let Some(path) = dlg.pick_file()
         {
             self.neural_portrait_path = Some(path.clone());
             self.photoreal_rig = PhotorealPortraitRig::from_image_path(&path).ok();
@@ -958,7 +966,7 @@ impl StudioApp {
 
     fn action_load_sample_portrait(&mut self) {
         if let Some(p) = find_sample_portrait() {
-            self.action_select_starter_persona("Krista (Studio)", p);
+            self.action_select_starter_persona("KristaNexus (Studio)", p);
         } else {
             self.neural_status = "No starter persona found in assets/personas/.".to_string();
         }
@@ -3448,6 +3456,18 @@ impl StudioApp {
                                     }
                                 }
                             });
+                            if let Some(rig) = &self.photoreal_rig
+                                && rig.expression_state_count() > 1
+                            {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "Multi-State Expression Bank active ({} photographic states)",
+                                        rig.expression_state_count()
+                                    ))
+                                    .size(10.5)
+                                    .color(Color32::from_rgb(138, 226, 178)),
+                                );
+                            }
                             ui.checkbox(
                                 &mut self.photoreal_hybrid_mode,
                                 "60 FPS Real-Time Hybrid Portrait (Instant Motion + Optional CUDA Neural)",
@@ -3474,6 +3494,11 @@ impl StudioApp {
                                 }
                                 if ui.button("Load Sample Portrait").clicked() {
                                     self.action_load_sample_portrait();
+                                }
+                                if let Some(nx_dir) = find_nexusassistant_dir()
+                                    && ui.button("Browse NexusAssistant...").clicked()
+                                {
+                                    self.action_pick_neural_portrait_in(Some(nx_dir));
                                 }
                             });
                             ui.horizontal_wrapped(|ui| {

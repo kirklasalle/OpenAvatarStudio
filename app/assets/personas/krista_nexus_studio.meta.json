@@ -1,0 +1,166 @@
+{
+  "left_eye": [
+    0.392,
+    0.392
+  ],
+  "right_eye": [
+    0.608,
+    0.392
+  ],
+  "eye_rx": 0.052,
+  "eye_ry": 0.02,
+  "left_brow": [
+    0.388,
+    0.335
+  ],
+  "right_brow": [
+    0.612,
+    0.335
+  ],
+  "nose_tip": [
+    0.5,
+    0.488
+  ],
+  "mouth_left": [
+    0.432,
+    0.575
+  ],
+  "mouth_right": [
+    0.568,
+    0.575
+  ],
+  "mouth_center": [
+    0.5,
+    0.575
+  ],
+  "head_center": [
+    0.5,
+    0.425
+  ],
+  "head_rx": 0.295,
+  "head_ry": 0.265,
+  "chin_y": 0.652,
+  "shoulder_y": 0.84,
+  "expression_states": [
+    {
+      "id": "warm",
+      "file": "krista_nexus_bank/warm.jpg",
+      "mouth_y": 0.575,
+      "mouth_half_w": 0.068,
+      "base_smile": 0.22,
+      "base_brow_raise": 0.0,
+      "base_brow_furrow": 0.0,
+      "base_jaw_open": 0.0
+    },
+    {
+      "id": "neutral",
+      "file": "krista_nexus_bank/neutral.jpg",
+      "mouth_y": 0.5781,
+      "mouth_half_w": 0.068,
+      "base_smile": 0.0,
+      "base_brow_raise": 0.0,
+      "base_brow_furrow": 0.0,
+      "base_jaw_open": 0.0
+    },
+    {
+      "id": "happy",
+      "file": "krista_nexus_bank/happy.jpg",
+      "mouth_y": 0.5594,
+      "mouth_half_w": 0.068,
+      "base_smile": 0.78,
+      "base_brow_raise": 0.08,
+      "base_brow_furrow": 0.0,
+      "base_jaw_open": 0.06
+    },
+    {
+      "id": "curious",
+      "file": "krista_nexus_bank/curious.jpg",
+      "mouth_y": 0.599,
+      "mouth_half_w": 0.1097,
+      "base_smile": 0.12,
+      "base_brow_raise": 0.55,
+      "base_brow_furrow": 0.0,
+      "base_jaw_open": 0.04
+    },
+    {
+      "id": "skeptical",
+      "file": "krista_nexus_bank/skeptical.jpg",
+      "mouth_y": 0.5917,
+      "mouth_half_w": 0.068,
+      "base_smile": 0.02,
+      "base_brow_raise": 0.35,
+      "base_brow_furrow": 0.38,
+      "base_jaw_open": 0.0
+    },
+    {
+      "id": "stern",
+      "file": "krista_nexus_bank/stern.jpg",
+      "mouth_y": 0.576,
+      "mouth_half_w": 0.068,
+      "base_smile": 0.0,
+      "base_brow_raise": 0.0,
+      "base_brow_furrow": 0.72,
+      "base_jaw_open": 0.0
+    },
+    {
+      "id": "surprised",
+      "file": "krista_nexus_bank/surprised.jpg",
+      "mouth_y": 0.575,
+      "mouth_half_w": 0.1097,
+      "base_smile": 0.0,
+      "base_brow_raise": 0.85,
+      "base_brow_furrow": 0.0,
+      "base_jaw_open": 0.22
+    },
+    {
+      "id": "wink",
+      "file": "krista_nexus_bank/wink.jpg",
+      "mouth_y": 0.5917,
+      "mouth_half_w": 0.068,
+      "base_smile": 0.45,
+      "base_brow_raise": 0.05,
+      "base_brow_furrow": 0.0,
+      "base_jaw_open": 0.0
+    },
+    {
+      "id": "viseme_ah",
+      "file": "krista_nexus_bank/viseme_ah.jpg",
+      "mouth_y": 0.578,
+      "mouth_half_w": 0.082,
+      "base_smile": 0.05,
+      "base_brow_raise": 0.0,
+      "base_brow_furrow": 0.0,
+      "base_jaw_open": 0.58
+    },
+    {
+      "id": "viseme_ee",
+      "file": "krista_nexus_bank/viseme_ee.jpg",
+      "mouth_y": 0.576,
+      "mouth_half_w": 0.092,
+      "base_smile": 0.32,
+      "base_brow_raise": 0.0,
+      "base_brow_furrow": 0.0,
+      "base_jaw_open": 0.34
+    },
+    {
+      "id": "viseme_oo",
+      "file": "krista_nexus_bank/viseme_oo.jpg",
+      "mouth_y": 0.576,
+      "mouth_half_w": 0.068,
+      "base_smile": 0.0,
+      "base_brow_raise": 0.0,
+      "base_brow_furrow": 0.0,
+      "base_jaw_open": 0.28
+    },
+    {
+      "id": "closed",
+      "file": "krista_nexus_bank/closed.jpg",
+      "mouth_y": 0.576,
+      "mouth_half_w": 0.072,
+      "base_smile": 0.0,
+      "base_brow_raise": 0.0,
+      "base_brow_furrow": 0.0,
+      "base_jaw_open": 0.0
+    }
+  ]
+}

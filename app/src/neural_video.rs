@@ -312,11 +312,29 @@ pub struct StarterPersona {
     pub filename: &'static str,
 }
 
-pub const STARTER_PERSONAS: [StarterPersona; 3] = [
-    StarterPersona { id: "krista", label: "Krista (Studio)", filename: "krista_studio.jpg" },
+pub const STARTER_PERSONAS: [StarterPersona; 4] = [
+    StarterPersona { id: "krista", label: "KristaNexus (Studio)", filename: "krista_nexus_studio.jpg" },
+    StarterPersona { id: "krista_hd", label: "KristaNexus (Exec HD)", filename: "krista_nexus_hd.jpg" },
     StarterPersona { id: "elena", label: "Elena (Research)", filename: "elena_studio.jpg" },
     StarterPersona { id: "marcus", label: "Marcus (Tech Dir)", filename: "marcus_studio.jpg" },
 ];
+
+/// Returns the local `assets/nexusassistant` creator archive directory if present on disk.
+pub fn find_nexusassistant_dir() -> Option<PathBuf> {
+    let candidates = [
+        Path::new("assets/nexusassistant").to_path_buf(),
+        Path::new("app/assets/nexusassistant").to_path_buf(),
+        std::env::current_exe()
+            .ok()
+            .and_then(|e| e.parent().map(|p| p.join("assets/nexusassistant")))
+            .unwrap_or_default(),
+        std::env::current_exe()
+            .ok()
+            .and_then(|e| e.parent()?.parent()?.parent().map(|p| p.join("assets/nexusassistant")))
+            .unwrap_or_default(),
+    ];
+    candidates.into_iter().find(|p| p.is_dir())
+}
 
 /// Resolves all available bundled starter personas on disk.
 pub fn list_starter_personas() -> Vec<(StarterPersona, PathBuf)> {
@@ -341,7 +359,7 @@ pub fn list_starter_personas() -> Vec<(StarterPersona, PathBuf)> {
     out
 }
 
-/// Finds the default studio portrait image, preferring `assets/personas/krista_studio.jpg`
+/// Finds the default studio portrait image, preferring `assets/personas/krista_nexus_studio.jpg`
 /// and falling back to `assets/samples/sample_portrait.jpg`.
 pub fn find_sample_portrait() -> Option<PathBuf> {
     if let Some((_, first)) = list_starter_personas().into_iter().next() {

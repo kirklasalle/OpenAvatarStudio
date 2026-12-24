@@ -311,11 +311,13 @@
     },
     {
       "id": "concept_persona_krista",
-      "name": "Krista (Studio Persona)",
-      "concepts": ["persona", "starter"],
+      "name": "KristaNexus (Studio Persona)",
+      "concepts": ["persona", "starter", "kristanexus", "nexus"],
       "properties": {
-        "style": "Warm, articulate, attentive studio conversationalist",
-        "portrait": "krista_studio.jpg"
+        "age": "53",
+        "appearance": "Silver hair, blue-grey eyes, poised executive & systems architect",
+        "style": "Warm, articulate, insightful studio & engineering partner",
+        "portrait": "krista_nexus_studio.jpg"
       },
       "provenance": "CuratedPack",
       "importance": 0.85

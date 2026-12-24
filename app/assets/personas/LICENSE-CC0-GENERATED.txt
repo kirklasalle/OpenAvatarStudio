@@ -1,3 +1,4 @@
 OpenAvatarStudio Starter Photoreal Studio Personas
-License: Generated clean-room synthetic studio portrait assets provided under CC0 1.0 Universal (Public Domain Dedication) for OpenAvatarStudio.
+- KristaNexus (`krista_nexus_studio.jpg`, `krista_nexus_hd.jpg`, `krista_nexus_bank/`): Creator-authored OpenAvatarStudio persona assets by Kirk LaSalle (multi-expression studio pack + native HD portrait).
+- Elena & Marcus (`elena_studio.jpg`, `marcus_studio.jpg`): Clean-room generated synthetic studio portrait assets provided under CC0 1.0 Universal (Public Domain Dedication) for OpenAvatarStudio.
 Do not depict any identifiable real-world private individual or celebrity.

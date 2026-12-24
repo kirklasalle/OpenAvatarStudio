@@ -30,3 +30,6 @@ app/plugins/
 # Local runtime user UKS memory store, governance HMAC keys & neural caches
 app/data/
 *.oas_nbasis
+
+# Raw local creator asset archive (curated persona pack lives in app/assets/personas/)
+/app/assets/nexusassistant/

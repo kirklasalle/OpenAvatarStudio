@@ -516,7 +516,7 @@ fn main() -> ExitCode {
             }
             "--portrait-test" => {
                 let Some(out_png) = args.get(2) else {
-                    eprintln!("error: --portrait-test requires an output PNG path [--persona krista|elena|marcus] [--talk]");
+                    eprintln!("error: --portrait-test requires an output PNG path [--persona krista|krista_hd|elena|marcus] [--mood NAME] [--talk] [--blink]");
                     return ExitCode::from(2);
                 };
                 let persona_id = args
@@ -525,6 +525,12 @@ fn main() -> ExitCode {
                     .and_then(|i| args.get(i + 1))
                     .map(|s| s.to_ascii_lowercase())
                     .unwrap_or_else(|| "krista".to_string());
+                let mood_arg = args
+                    .iter()
+                    .position(|a| a == "--mood")
+                    .and_then(|i| args.get(i + 1))
+                    .map(|s| s.to_ascii_lowercase())
+                    .unwrap_or_default();
                 let talk = args.iter().any(|a| a == "--talk");
                 let blink = args.iter().any(|a| a == "--blink");
                 let personas = neural_video::list_starter_personas();
@@ -543,21 +549,32 @@ fn main() -> ExitCode {
                         return ExitCode::from(1);
                     }
                 };
+                let (m_smile, m_br, m_bf, m_jaw, m_bl, m_br_eye): (f32, f32, f32, f32, f32, f32) = match mood_arg.as_str() {
+                    "neutral" => (0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+                    "warm" => (0.22, 0.0, 0.0, 0.0, 0.0, 0.0),
+                    "happy" => (0.78, 0.08, 0.0, 0.08, 0.0, 0.0),
+                    "curious" => (0.12, 0.50, 0.0, 0.04, 0.0, 0.0),
+                    "skeptical" => (0.04, 0.34, 0.36, 0.0, 0.0, 0.0),
+                    "angry" | "stern" => (0.0, 0.0, 0.72, 0.0, 0.0, 0.0),
+                    "surprised" => (0.0, 0.85, 0.0, 0.45, 0.0, 0.0),
+                    "wink" => (0.48, 0.06, 0.0, 0.0, 0.96, 0.0),
+                    _ => (if talk { 0.42 } else { 0.22 }, if talk { 0.35 } else { 0.0 }, 0.0, 0.0, 0.0, 0.0),
+                };
                 let params = neural_video::NeuralFrameParams {
-                    pitch_deg: if talk { 3.0 } else { 0.0 },
-                    yaw_deg: if talk { 6.5 } else { 0.0 },
-                    roll_deg: if talk { 2.0 } else { 0.0 },
-                    jaw_open: if talk { 0.62 } else { 0.0 },
-                    smile: if talk { 0.42 } else { 0.0 },
+                    pitch_deg: if talk { 2.0 } else { 0.0 },
+                    yaw_deg: if talk { 5.0 } else { 0.0 },
+                    roll_deg: if talk { 1.5 } else { 0.0 },
+                    jaw_open: if talk { m_jaw.max(0.58) } else { m_jaw },
+                    smile: m_smile,
                     lip_round: 0.0,
-                    lip_wide: if talk { 0.35 } else { 0.0 },
-                    brow_raise: if talk { 0.35 } else { 0.0 },
-                    brow_furrow: 0.0,
-                    blink_left: if blink { 0.96 } else { 0.0 },
-                    blink_right: if blink { 0.96 } else { 0.0 },
-                    gaze_x: if talk { 0.25 } else { 0.0 },
+                    lip_wide: if talk { 0.30 } else { 0.0 },
+                    brow_raise: m_br,
+                    brow_furrow: m_bf,
+                    blink_left: if blink { 0.96 } else { m_bl },
+                    blink_right: if blink { 0.96 } else { m_br_eye },
+                    gaze_x: if talk { 0.20 } else { 0.0 },
                     gaze_y: 0.0,
-                    breath: if talk { 0.6 } else { 0.0 },
+                    breath: if talk { 0.5 } else { 0.0 },
                 };
                 let t0 = std::time::Instant::now();
                 let (w, h, rgba) = rig.synthesize_frame_rgba(&params, None);
@@ -570,7 +587,10 @@ fn main() -> ExitCode {
                     eprintln!("error: failed saving '{out_png}': {e}");
                     return ExitCode::from(1);
                 }
-                println!("rendered 60 FPS PhotorealPortrait ({persona_id}, {w}x{h}, {ms:.2} ms) -> {out_png}");
+                println!(
+                    "rendered 60 FPS PhotorealPortrait ({persona_id}, states={}, {w}x{h}, {ms:.2} ms) -> {out_png}",
+                    rig.expression_state_count()
+                );
                 return ExitCode::SUCCESS;
             }
             "--list-models" => {
@@ -1349,7 +1369,7 @@ fn main() -> ExitCode {
                 println!("                                                       --glow-color R,G,B, --rot P,Y,R, --yaw DEG, --pitch DEG, --zoom F,");
                 println!("                                                       --rig-wireframe, --splat, --procedural,");
                 println!("                                                       --plugin-off, --plugin-preset ID, --plugin-set K=V, --plugin-time SEC)");
-                println!("  open-avatar-studio --portrait-test OUT.png           Render 60 FPS studio portrait (--persona krista|elena|marcus, --talk, --blink)");
+                println!("  open-avatar-studio --portrait-test OUT.png           Render 60 FPS studio portrait (--persona krista|krista_hd|elena|marcus, --mood NAME, --talk, --blink)");
                 println!("  open-avatar-studio --uks-status                      Verify Unified Knowledge Store (UKS) & Law 9 HMAC ledger");
                 println!("  open-avatar-studio --uks-query QUERY                 Recall UKS concepts/inheritance & preview HCEP gaze intent");
                 println!("  open-avatar-studio --direct-script STR [--out JSON]  Choreograph multi-beat timeline (--fps 25)");
