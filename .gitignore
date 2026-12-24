@@ -26,3 +26,7 @@ checks/spec-compile-params.json
 
 # Locally installed runtime plugins (may include proprietary .wasm bundles)
 app/plugins/
+
+# Local runtime user UKS memory store, governance HMAC keys & neural caches
+app/data/
+*.oas_nbasis

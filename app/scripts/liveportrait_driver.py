@@ -216,9 +216,15 @@ class LivePortraitEngine:
         self.dtype = torch.float16 if self.device.type == "cuda" else torch.float32
         if self.device.type == "cuda":
             # Measured on Pascal SM 6.1 (GTX 1050 Ti) + cuDNN 9: benchmark=True selects
-            # 2.8 GB workspace algorithms and regresses to 2169 ms/frame, whereas False
-            # runs at ~829 ms/frame in 653 MB VRAM.
+            # 2.8 GB workspace algorithms and regresses latency; False is much faster & leaner.
             torch.backends.cudnn.benchmark = False
+            try:
+                maj, min_ = torch.cuda.get_device_capability(0)
+                # GP107 Pascal (SM 6.1) has 1:64 native FP16 throughput vs 1:1 FP32 throughput.
+                if (maj, min_) == (6, 1) and not os.environ.get("OAS_FORCE_FP16"):
+                    self.dtype = torch.float32
+            except Exception:
+                pass
         self.caps = _detect_runtime_caps(self.device)
         (
             self.aff,
@@ -635,10 +641,10 @@ def run_daemon() -> None:
                 rgba, infer_ms = eng.render_frame_rgba(req, fast_preview=fast_preview)
                 fh, fw = rgba.shape[:2]
                 if isinstance(shm_path, str) and shm_path and _is_safe_shm_path(shm_path):
-                    tmp_path = f"{shm_path}.tmp"
-                    with open(tmp_path, "wb") as fp:
+                    # Double-buffered in-place write (host alternates shm_a / shm_b) avoids per-frame
+                    # NTFS .tmp + os.replace metadata lock stutter.
+                    with open(shm_path, "wb") as fp:
                         fp.write(rgba.tobytes())
-                    os.replace(tmp_path, shm_path)
                     print(json.dumps({
                         "ok": True,
                         "shm": True,

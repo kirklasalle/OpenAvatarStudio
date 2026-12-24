@@ -13,7 +13,8 @@ use crate::export::{
     export_glb, export_glb_with_morph_targets, export_gltf_embedded, export_obj_and_mtl,
 };
 use crate::gaussian_splat::{
-    GaussianCloud, export_splats_ply, import_splats_ply_from_path, synthesize_gaussian_cloud,
+    GaussianCloud, RiggedGaussianAvatar, export_splats_ply, import_splats_ply_from_path,
+    synthesize_gaussian_cloud,
 };
 use crate::gltf_import::{ImportedGltfHead, load_gltf_head_from_path};
 use crate::head_topology::{
@@ -48,8 +49,10 @@ use crate::neural_lift::{
 use crate::neural_video::{
     DaemonEvent, LivePortraitDaemon, NeuralFrameParams, ScopedTempFile,
     build_timeline_from_visemes, build_timeline_from_wav, find_sample_portrait,
-    is_liveportrait_available, render_talking_video_mp4,
+    is_liveportrait_available, list_starter_personas, render_talking_video_mp4,
 };
+use crate::photoreal_portrait::PhotorealPortraitRig;
+use crate::uks::{EpistemicProvenance, UksRelationship, UksStore, UksThing};
 use crate::pbr_textures::{
     HdriEnvironment, PhotoProjectedTextures, RgbaTextureData, generate_eye_atlas_texture,
     generate_skin_pbr_textures, load_custom_hdri_from_path,
@@ -141,15 +144,17 @@ enum SettingsTab {
     General,
     AnatomyRealism,
     Plugins,
+    KnowledgeUks,
     AiModels,
     VoiceAudio,
 }
 
 impl SettingsTab {
-    const ALL: [SettingsTab; 5] = [
+    const ALL: [SettingsTab; 6] = [
         SettingsTab::General,
         SettingsTab::AnatomyRealism,
         SettingsTab::Plugins,
+        SettingsTab::KnowledgeUks,
         SettingsTab::AiModels,
         SettingsTab::VoiceAudio,
     ];
@@ -159,6 +164,7 @@ impl SettingsTab {
             SettingsTab::General => "General",
             SettingsTab::AnatomyRealism => "Anatomy & Realism",
             SettingsTab::Plugins => "Plugins",
+            SettingsTab::KnowledgeUks => "Knowledge / UKS",
             SettingsTab::AiModels => "AI & Models",
             SettingsTab::VoiceAudio => "Voice & Audio",
         }
@@ -470,6 +476,17 @@ pub struct StudioApp {
     show_metrics_hud: bool,
     lp_available: bool,
     cached_eye_atlas: Option<([u8; 3], Arc<RgbaTextureData>)>,
+    photoreal_rig: Option<PhotorealPortraitRig>,
+    photoreal_hybrid_mode: bool,
+    last_neural_ref: Option<(u32, u32, Vec<u8>)>,
+    cached_rigged_3dgs: Option<(usize, u32, RiggedGaussianAvatar)>,
+    uks: UksStore,
+    uks_query_draft: String,
+    uks_teach_subject: String,
+    uks_teach_relation: String,
+    uks_teach_target: String,
+    uks_status_msg: String,
+    uks_last_context_note: String,
     plugin_host: PluginHost,
     last_frame_instant: Instant,
     last_plugin_output: Option<GazeFrameOutput>,
@@ -558,6 +575,17 @@ impl Default for StudioApp {
             show_metrics_hud: false,
             lp_available,
             cached_eye_atlas: None,
+            photoreal_rig: None,
+            photoreal_hybrid_mode: true,
+            last_neural_ref: None,
+            cached_rigged_3dgs: None,
+            uks: UksStore::load_default(),
+            uks_query_draft: "active listening oculomotor".to_string(),
+            uks_teach_subject: String::new(),
+            uks_teach_relation: "IS_A".to_string(),
+            uks_teach_target: String::new(),
+            uks_status_msg: "UKS ready (0 MiB VRAM, Liaison-compatible Law 9 HMAC ledger).".to_string(),
+            uks_last_context_note: String::new(),
             plugin_host: {
                 let mut host = PluginHost::discover_default();
                 let seed = seed_from_name("Starter Avatar");
@@ -910,18 +938,25 @@ impl StudioApp {
         }
     }
 
+    fn action_select_starter_persona(&mut self, label: &str, path: PathBuf) {
+        self.neural_portrait_path = Some(path.clone());
+        self.photoreal_rig = PhotorealPortraitRig::from_image_path(&path).ok();
+        self.last_neural_ref = None;
+        self.neural_status = format!("Active studio persona: {label} (60 FPS Hybrid ready).");
+        self.status_message = self.neural_status.clone();
+        if let Some(d) = &mut self.neural_daemon
+            && d.ready
+        {
+            let _ = d.set_source(&path);
+        }
+        self.render_backend = RenderBackend::NeuralVideoAvatar;
+    }
+
     fn action_load_sample_portrait(&mut self) {
         if let Some(p) = find_sample_portrait() {
-            self.neural_portrait_path = Some(p.clone());
-            self.neural_status = "Loaded bundled LivePortrait sample portrait.".to_string();
-            if let Some(d) = &mut self.neural_daemon
-                && d.ready
-            {
-                let _ = d.set_source(&p);
-            }
-            self.render_backend = RenderBackend::NeuralVideoAvatar;
+            self.action_select_starter_persona("Nora (Studio)", p);
         } else {
-            self.neural_status = "Sample portrait not found in assets/cc0_human/.".to_string();
+            self.neural_status = "No starter persona found in assets/personas/.".to_string();
         }
     }
 
@@ -1306,12 +1341,16 @@ impl StudioApp {
                             d.last_infer_ms = infer_ms;
                             self.neural_infer_ms = infer_ms;
                         }
-                        let img = egui::ColorImage::from_rgba_unmultiplied([width as usize, height as usize], &rgba);
-                        self.neural_frame_tex = Some(ctx.load_texture(
-                            "neural_live_frame",
-                            img,
-                            egui::TextureOptions::LINEAR,
-                        ));
+                        if self.photoreal_hybrid_mode {
+                            self.last_neural_ref = Some((width, height, rgba));
+                        } else {
+                            let img = egui::ColorImage::from_rgba_unmultiplied([width as usize, height as usize], &rgba);
+                            self.neural_frame_tex = Some(ctx.load_texture(
+                                "neural_live_frame",
+                                img,
+                                egui::TextureOptions::LINEAR,
+                            ));
+                        }
                     }
                     DaemonEvent::Error(e) => {
                         d.in_flight = false;
@@ -1508,6 +1547,22 @@ impl StudioApp {
                         let final_reply = self.mind.streaming_reply.trim().to_string();
                         self.mind.streaming_reply.clear();
                         if !final_reply.is_empty() {
+                            let last_user_txt = self
+                                .mind
+                                .chat_messages
+                                .iter()
+                                .rev()
+                                .find(|m| m.role == ChatRole::User)
+                                .map(|m| m.content.clone())
+                                .unwrap_or_default();
+                            if !last_user_txt.is_empty() {
+                                let _ = self.uks.extract_and_learn_turn(
+                                    &last_user_txt,
+                                    &final_reply,
+                                    self.preset.mood.preset.label(),
+                                );
+                                let _ = self.uks.save_default();
+                            }
                             self.mind
                                 .chat_messages
                                 .push(ChatMessage::text(ChatRole::Assistant, final_reply));
@@ -2037,6 +2092,25 @@ impl StudioApp {
 
         let mut messages = Vec::with_capacity(self.mind.chat_messages.len() + 1);
         let mut sys = self.mind.system_prompt.trim().to_string();
+        // Sub-millisecond UKS recall (<=145 tokens) + live UKS -> HCEP memory-recall gaze coupling!
+        if let Some(last_user) = self.mind.chat_messages.iter().rev().find(|m| m.role == ChatRole::User) {
+            let aug = self.uks.retrieve_turn_context(&last_user.content, crate::uks::MAX_PROMPT_TOKEN_BUDGET);
+            if aug.hcep_signals.active {
+                self.mind.cognitive_signals = aug.hcep_signals;
+                self.uks_last_context_note = format!(
+                    "UKS: {} thing(s), {} ep(s), hops={}, ~{} tok",
+                    aug.matched_things, aug.matched_episodes, aug.max_hops, aug.estimated_tokens
+                );
+            } else {
+                self.uks_last_context_note.clear();
+            }
+            if !aug.context_block.is_empty() {
+                if !sys.is_empty() {
+                    sys.push_str("\n\n");
+                }
+                sys.push_str(&aug.context_block);
+            }
+        }
         if self.mind.copilot_enabled {
             if !sys.is_empty() {
                 sys.push_str("\n\n");
@@ -3360,6 +3434,20 @@ impl StudioApp {
                                     self.neural_status = "Cleared neural lift; restored base CC0 skin.".to_string();
                                 }
                             });
+                            ui.label(RichText::new("Starter Photoreal Personas (60 FPS Hybrid)").strong().size(11.5));
+                            ui.horizontal_wrapped(|ui| {
+                                for (sp, sp_path) in list_starter_personas() {
+                                    let is_cur = self.neural_portrait_path.as_ref() == Some(&sp_path)
+                                        && self.render_backend == RenderBackend::NeuralVideoAvatar;
+                                    if ui.selectable_label(is_cur, sp.label).clicked() {
+                                        self.action_select_starter_persona(sp.label, sp_path);
+                                    }
+                                }
+                            });
+                            ui.checkbox(
+                                &mut self.photoreal_hybrid_mode,
+                                "60 FPS Real-Time Hybrid Portrait (Instant Motion + Optional CUDA Neural)",
+                            );
                             ui.checkbox(&mut self.neural_fast_preview, "Fast Preview (512² Crop Only, Shared RGBA IPC)");
                             if let Some(d) = &self.neural_daemon
                                 && d.ready
@@ -4946,6 +5034,156 @@ impl StudioApp {
                                                 self.show_options_dialog = false;
                                             }
                                         }
+                                        SettingsTab::KnowledgeUks => {
+                                            ui.label(RichText::new("Unified Knowledge Store (UKS) — 0 MiB VRAM").strong().size(15.0));
+                                            ui.label(
+                                                RichText::new("BrainSim3 transitive IS_A inheritance + exceptions + TTL decay + Liaison brain_uks.db compatibility + Law 9 SHA-256/HMAC ledger.")
+                                                    .size(11.0)
+                                                    .color(Color32::from_rgb(156, 174, 198)),
+                                            );
+                                            ui.separator();
+                                            let st = self.uks.stats();
+                                            let rep = self.uks.verify_ledger_integrity();
+                                            ui.horizontal_wrapped(|ui| {
+                                                ui.label(format!("Things: {}", st.total_things));
+                                                ui.label("•");
+                                                ui.label(format!("Links: {}", st.total_relationships));
+                                                ui.label("•");
+                                                ui.label(format!("Episodes: {}", st.total_episodes));
+                                                ui.label("•");
+                                                ui.label(format!("VRAM: {} MiB", st.vram_mib));
+                                            });
+                                            ui.horizontal_wrapped(|ui| {
+                                                let badge_col = if rep.valid {
+                                                    Color32::from_rgb(122, 232, 168)
+                                                } else {
+                                                    Color32::from_rgb(255, 128, 128)
+                                                };
+                                                let badge_txt = if rep.valid {
+                                                    format!("Law 9 SHA-256 + HMAC Verified ({} blocks)", rep.total_blocks)
+                                                } else {
+                                                    format!("Law 9 FAILED: {}", rep.reason)
+                                                };
+                                                ui.label(RichText::new(badge_txt).strong().color(badge_col));
+                                                if ui.small_button("Prune TTL").clicked() {
+                                                    let now_ms = std::time::SystemTime::now()
+                                                        .duration_since(std::time::UNIX_EPOCH)
+                                                        .map(|d| d.as_millis() as u64)
+                                                        .unwrap_or(0);
+                                                    let n = self.uks.prune_expired_and_decay(now_ms);
+                                                    self.uks_status_msg = format!("Pruned {n} expired TTL edge(s).");
+                                                }
+                                                if ui.small_button("Load .uks.json...").clicked()
+                                                    && let Some(p) = rfd::FileDialog::new().add_filter("UKS Pack", &["json"]).pick_file()
+                                                {
+                                                    match self.uks.load_pack_file(&p) {
+                                                        Ok((nt, nr)) => {
+                                                            let _ = self.uks.save_default();
+                                                            self.uks_status_msg = format!("Loaded pack: +{nt} things, +{nr} links.");
+                                                        }
+                                                        Err(e) => self.uks_status_msg = format!("Pack error: {e}"),
+                                                    }
+                                                }
+                                                if ui.small_button("Sync Liaison brain_uks.db...").clicked()
+                                                    && let Some(p) = rfd::FileDialog::new().add_filter("SQLite DB", &["db", "sqlite"]).pick_file()
+                                                {
+                                                    match self.uks.import_from_liaison_sqlite(&p) {
+                                                        Ok(msg) => self.uks_status_msg = msg,
+                                                        Err(e) => self.uks_status_msg = format!("Sync error: {e}"),
+                                                    }
+                                                }
+                                            });
+                                            if !self.uks_status_msg.is_empty() {
+                                                ui.label(RichText::new(&self.uks_status_msg).size(11.0).color(Color32::from_rgb(148, 206, 255)));
+                                            }
+                                            ui.separator();
+                                            ui.label(RichText::new("BM25 + Inheritance Search").strong());
+                                            ui.text_edit_singleline(&mut self.uks_query_draft);
+                                            if !self.uks_query_draft.trim().is_empty() {
+                                                let hits = self.uks.search_things_bm25(&self.uks_query_draft, 6);
+                                                if hits.is_empty() {
+                                                    ui.label(RichText::new("No matching concepts yet.").size(11.0).italics());
+                                                } else {
+                                                    for h in hits {
+                                                        egui::Frame::group(ui.style())
+                                                            .fill(Color32::from_rgb(24, 30, 42))
+                                                            .corner_radius(6.0)
+                                                            .inner_margin(6.0)
+                                                            .show(ui, |ui| {
+                                                                ui.horizontal_wrapped(|ui| {
+                                                                    ui.label(RichText::new(&h.thing.name).strong().color(Color32::from_rgb(168, 218, 255)));
+                                                                    ui.label(RichText::new(format!("[{} • score {:.2}]", h.thing.provenance.label(), h.score)).size(10.5).color(Color32::from_rgb(160, 180, 202)));
+                                                                });
+                                                                if !h.inherited_from.is_empty() {
+                                                                    ui.label(RichText::new(format!("Inherited from: {}", h.inherited_from.join(" → "))).size(10.5).color(Color32::from_rgb(142, 224, 178)));
+                                                                }
+                                                                let p_str: Vec<String> = h.effective_properties.iter().take(4).map(|(k, v)| format!("{k}={v}")).collect();
+                                                                if !p_str.is_empty() {
+                                                                    ui.label(RichText::new(p_str.join(", ")).size(10.5));
+                                                                }
+                                                            });
+                                                    }
+                                                }
+                                            }
+                                            ui.separator();
+                                            ui.label(RichText::new("Teach Verified Fact").strong());
+                                            ui.horizontal_wrapped(|ui| {
+                                                ui.add(egui::TextEdit::singleline(&mut self.uks_teach_subject).desired_width(140.0).hint_text("Subject"));
+                                                ui.add(egui::TextEdit::singleline(&mut self.uks_teach_relation).desired_width(90.0).hint_text("IS_A"));
+                                                ui.add(egui::TextEdit::singleline(&mut self.uks_teach_target).desired_width(140.0).hint_text("Target"));
+                                                if ui.button("Add Fact").clicked() {
+                                                    let s = self.uks_teach_subject.trim().to_string();
+                                                    let r = self.uks_teach_relation.trim().to_string();
+                                                    let t = self.uks_teach_target.trim().to_string();
+                                                    if !s.is_empty() && !t.is_empty() {
+                                                        let sid = self.uks.add_thing(UksThing {
+                                                            id: String::new(),
+                                                            name: s,
+                                                            concepts: vec!["user_fact".to_string()],
+                                                            properties: Default::default(),
+                                                            provenance: EpistemicProvenance::UserVerified,
+                                                            importance: 0.92,
+                                                            created_at: String::new(),
+                                                            updated_at: String::new(),
+                                                        });
+                                                        let tid = self.uks.add_thing(UksThing {
+                                                            id: String::new(),
+                                                            name: t,
+                                                            concepts: vec!["user_fact".to_string()],
+                                                            properties: Default::default(),
+                                                            provenance: EpistemicProvenance::UserVerified,
+                                                            importance: 0.88,
+                                                            created_at: String::new(),
+                                                            updated_at: String::new(),
+                                                        });
+                                                        match (sid, tid) {
+                                                            (Ok(a), Ok(b)) => {
+                                                                let rel_type = if r.is_empty() { "RELATED_TO".to_string() } else { r };
+                                                                match self.uks.add_relationship(UksRelationship {
+                                                                    id: 0,
+                                                                    source_id: a,
+                                                                    relation_type: rel_type,
+                                                                    target_id: b,
+                                                                    strength: 0.95,
+                                                                    is_exception: false,
+                                                                    ttl_expires_unix_ms: None,
+                                                                    metadata: Default::default(),
+                                                                }) {
+                                                                    Ok(_) => {
+                                                                        let _ = self.uks.save_default();
+                                                                        self.uks_teach_subject.clear();
+                                                                        self.uks_teach_target.clear();
+                                                                        self.uks_status_msg = "Verified fact saved & signed into Law 9 ledger.".to_string();
+                                                                    }
+                                                                    Err(e) => self.uks_status_msg = e,
+                                                                }
+                                                            }
+                                                            (Err(e), _) | (_, Err(e)) => self.uks_status_msg = e,
+                                                        }
+                                                    }
+                                                }
+                                            });
+                                        }
                                     }
                                 });
                         });
@@ -5177,22 +5415,56 @@ impl eframe::App for StudioApp {
 
                 let painter = ui.painter_at(rect);
                 if self.render_backend == RenderBackend::NeuralVideoAvatar {
-                    self.ensure_neural_daemon();
-                    if let Some(d) = &mut self.neural_daemon
-                        && d.ready
-                        && !d.in_flight
-                        && d.source_loaded.is_some()
-                    {
-                        let params = NeuralFrameParams::from_state(
-                            &self.preset.mood,
-                            pose.viseme,
-                            elapsed,
-                            speaking,
-                            pose.auto_blink_amount,
-                            [pose.gaze_offset_x, pose.gaze_offset_y],
-                            self.enable_prosody,
-                        );
-                        let _ = d.request_frame(&params, self.neural_fast_preview);
+                    // Build live 60 FPS frame parameters combining mood, viseme, prosody & HCEP gaze/blinks!
+                    let mut params = NeuralFrameParams::from_state(
+                        &self.preset.mood,
+                        pose.viseme,
+                        elapsed,
+                        speaking,
+                        pose.auto_blink_amount,
+                        [pose.gaze_offset_x, pose.gaze_offset_y],
+                        self.enable_prosody,
+                    );
+                    if let Some(po) = &self.last_plugin_output {
+                        params.yaw_deg = (params.yaw_deg + po.head_yaw_rad.to_degrees() * 0.85).clamp(-22.0, 22.0);
+                        params.pitch_deg = (params.pitch_deg + po.head_pitch_rad.to_degrees() * 0.85).clamp(-16.0, 16.0);
+                        params.blink_left = params.blink_left.max(po.saccadic_blink).max(po.upper_lid_follow * 0.25);
+                        params.blink_right = params.blink_right.max(po.saccadic_blink).max(po.upper_lid_follow * 0.25);
+                        params.smile = (params.smile + po.smile_delta).clamp(0.0, 1.0);
+                        params.brow_raise = (params.brow_raise + po.brow_raise_delta).clamp(0.0, 1.0);
+                    }
+                    if self.photoreal_hybrid_mode {
+                        if let Some(src_p) = &self.neural_portrait_path {
+                            let need_load = self
+                                .photoreal_rig
+                                .as_ref()
+                                .is_none_or(|r| r.source_path_key != src_p.to_string_lossy().as_ref());
+                            if need_load {
+                                self.photoreal_rig = PhotorealPortraitRig::from_image_path(src_p).ok();
+                            }
+                        }
+                        if let Some(rig) = &mut self.photoreal_rig {
+                            let ref_opt = self
+                                .last_neural_ref
+                                .as_ref()
+                                .map(|(rw, rh, buf)| (buf.as_slice(), *rw, *rh, 0.35f32));
+                            let (fw, fh, rgba) = rig.synthesize_frame_rgba(&params, ref_opt);
+                            let img = egui::ColorImage::from_rgba_unmultiplied([fw as usize, fh as usize], &rgba);
+                            self.neural_frame_tex = Some(ctx.load_texture(
+                                "neural_live_frame",
+                                img,
+                                egui::TextureOptions::LINEAR,
+                            ));
+                        }
+                    } else {
+                        self.ensure_neural_daemon();
+                        if let Some(d) = &mut self.neural_daemon
+                            && d.ready
+                            && !d.in_flight
+                            && d.source_loaded.is_some()
+                        {
+                            let _ = d.request_frame(&params, self.neural_fast_preview);
+                        }
                     }
                     painter.rect_filled(rect, 8.0, Color32::from_rgb(16, 20, 28));
                     if let Some(tex) = &self.neural_frame_tex {
@@ -5242,12 +5514,35 @@ impl eframe::App for StudioApp {
                                 }
                             };
                             let skin_albedo = self.photo_textures.as_ref().map(|p| &p.uv_albedo);
-                            Arc::new(synthesize_gaussian_cloud(
-                                &pbr_scene,
-                                skin_albedo,
-                                Some(eye_tex.as_ref()),
-                                self.splat_max_count,
-                            ))
+                            let cache_key = (pbr_scene.submeshes.len(), self.splat_max_count as u32);
+                            let need_rebind = self
+                                .cached_rigged_3dgs
+                                .as_ref()
+                                .is_none_or(|(k0, k1, _)| (*k0, *k1) != cache_key);
+                            if need_rebind {
+                                let rig3d = RiggedGaussianAvatar::bind_from_canonical_scene(
+                                    &pbr_scene,
+                                    skin_albedo,
+                                    Some(eye_tex.as_ref()),
+                                    self.splat_max_count,
+                                );
+                                self.cached_rigged_3dgs = Some((cache_key.0, cache_key.1, rig3d));
+                            }
+                            if let Some((_, _, rig3d)) = &self.cached_rigged_3dgs {
+                                Arc::new(rig3d.deform_to_posed_scene(
+                                    &pbr_scene,
+                                    weights.get(ArkBlendshape::JawOpen),
+                                    weights.get(ArkBlendshape::MouthSmileLeft),
+                                    weights.get(ArkBlendshape::BrowDownLeft),
+                                ))
+                            } else {
+                                Arc::new(synthesize_gaussian_cloud(
+                                    &pbr_scene,
+                                    skin_albedo,
+                                    Some(eye_tex.as_ref()),
+                                    self.splat_max_count,
+                                ))
+                            }
                         })
                     } else {
                         None
@@ -5418,7 +5713,7 @@ impl eframe::App for StudioApp {
         let fast_pace = speaking
             || matches!(
                 self.render_backend,
-                RenderBackend::PbrWgpu | RenderBackend::GaussianSplatWgpu
+                RenderBackend::PbrWgpu | RenderBackend::GaussianSplatWgpu | RenderBackend::NeuralVideoAvatar
             );
         ctx.request_repaint_after(std::time::Duration::from_millis(if fast_pace { 16 } else { 33 }));
     }

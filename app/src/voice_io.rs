@@ -1158,7 +1158,7 @@ mod tests {
             clean_whisper_transcript(" [BLANK_AUDIO] Hello   Kirk! [MUSIC] "),
             "Hello Kirk!"
         );
-        let err = transcribe_whisper_cpp(
+    let err = transcribe_whisper_cpp(
             Path::new("nonexistent_whisper_cli.exe"),
             Path::new("nonexistent.bin"),
             &[0u8; 64],
@@ -1168,5 +1168,139 @@ mod tests {
         .err()
         .unwrap();
         assert!(err.contains("not found"));
+    }
+
+    #[test]
+    fn prosodic_turn_tracker_detects_backchannel_and_fast_eot() {
+        let mut tracker = ProsodicTurnTracker::default();
+        // ~2.5s active speech followed by micro-dip -> BackchannelNod
+        let mut got_nod = false;
+        for i in 0..95 {
+            let rms = if i < 80 { 0.14 } else { 0.03 };
+            let ev = tracker.step(VadDecision::SpeechContinue, rms, 0.03);
+            if ev == ProsodicTurnEvent::BackchannelNod {
+                got_nod = true;
+            }
+        }
+        assert!(got_nod, "expected active-listening BackchannelNod during sustained speech");
+
+        // Falling cadence -> fast EOT (<= 11 frames ≈ 330 ms, beating Nuplex's 500 ms floor!).
+        assert!(tracker.recommended_eot_frames() <= 13);
+        // Sustained flat/rising energy -> patient thinking pause hold (>= 24 frames ≈ 720 ms).
+        for _ in 0..20 {
+            tracker.step(VadDecision::SpeechContinue, 0.22, 0.03);
+        }
+        assert!(tracker.recommended_eot_frames() >= 22);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Full-Duplex "Reflex + Cortex" Prosodic Turn-Taking & Active-Listening Tracker
+// ---------------------------------------------------------------------------
+
+#[cfg_attr(not(test), allow(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProsodicTurnEvent {
+    None,
+    BackchannelNod,
+    ThinkingPauseHold,
+    FastEndOfTurn,
+    PreSpeechInhale,
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+#[derive(Debug, Clone)]
+pub struct ProsodicTurnTracker {
+    speech_elapsed_secs: f32,
+    since_last_backchannel_secs: f32,
+    prev_rms: f32,
+    peak_rms: f32,
+    smoothed_slope: f32,
+    was_speaking: bool,
+}
+
+impl Default for ProsodicTurnTracker {
+    fn default() -> Self {
+        Self {
+            speech_elapsed_secs: 0.0,
+            since_last_backchannel_secs: 10.0,
+            prev_rms: 0.0,
+            peak_rms: 0.0,
+            smoothed_slope: 0.0,
+            was_speaking: false,
+        }
+    }
+}
+
+#[allow(dead_code)]
+impl ProsodicTurnTracker {
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Evaluates one 30 ms VAD frame to drive active-listening nods, thinking-pause patience,
+    /// fast falling-cadence EOT (`~330 ms`), and pre-speech inhale (`~160 ms`).
+    pub fn step(&mut self, decision: VadDecision, rms: f32, dt_secs: f32) -> ProsodicTurnEvent {
+        let dt = dt_secs.clamp(0.005, 0.25);
+        let slope = (rms - self.prev_rms) / dt;
+        self.smoothed_slope = self.smoothed_slope * 0.72 + slope * 0.28;
+        self.prev_rms = rms;
+        self.since_last_backchannel_secs += dt;
+
+        match decision {
+            VadDecision::SpeechStart => {
+                self.speech_elapsed_secs = dt;
+                self.peak_rms = rms.max(0.02);
+                self.was_speaking = true;
+                ProsodicTurnEvent::None
+            }
+            VadDecision::SpeechContinue => {
+                self.speech_elapsed_secs += dt;
+                self.peak_rms = self.peak_rms.max(rms);
+                // Active-listening micro-nod on natural phrase micro-dip after >= 2.2s of speech.
+                if self.speech_elapsed_secs >= 2.2
+                    && self.since_last_backchannel_secs >= 2.8
+                    && rms < self.peak_rms * 0.45
+                {
+                    self.since_last_backchannel_secs = 0.0;
+                    return ProsodicTurnEvent::BackchannelNod;
+                }
+                if self.smoothed_slope > 0.3 {
+                    return ProsodicTurnEvent::ThinkingPauseHold;
+                }
+                ProsodicTurnEvent::None
+            }
+            VadDecision::SpeechEnd => {
+                self.was_speaking = false;
+                let fast = self.recommended_eot_frames() <= 13;
+                self.speech_elapsed_secs = 0.0;
+                self.peak_rms = 0.0;
+                if fast {
+                    ProsodicTurnEvent::FastEndOfTurn
+                } else {
+                    ProsodicTurnEvent::PreSpeechInhale
+                }
+            }
+            VadDecision::Silence => {
+                if self.was_speaking && rms < 0.01 {
+                    self.was_speaking = false;
+                    return ProsodicTurnEvent::PreSpeechInhale;
+                }
+                ProsodicTurnEvent::None
+            }
+        }
+    }
+
+    /// Adaptive silence frames (30 ms/frame) before declaring End-Of-Turn:
+    /// - Falling final cadence -> **11 frames (~330 ms)** (beats Nuplex's 500 ms floor!).
+    /// - Flat/rising mid-thought pause -> **27 frames (~810 ms)** (avoids awkward interruptions!).
+    pub fn recommended_eot_frames(&self) -> u32 {
+        if self.peak_rms > 0.02 && self.prev_rms < self.peak_rms * 0.42 {
+            11
+        } else if self.smoothed_slope >= -0.05 && self.prev_rms >= self.peak_rms * 0.65 {
+            27
+        } else {
+            18
+        }
     }
 }

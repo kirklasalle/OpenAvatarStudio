@@ -20,7 +20,7 @@ use std::fs::OpenOptions;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, mpsc::{self, Receiver}};
 use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -304,8 +304,49 @@ pub fn find_driver_script() -> Option<PathBuf> {
     candidates.into_iter().find(|p| p.exists())
 }
 
-/// Finds the bundled public-domain sample portrait image (`assets/samples/sample_portrait.jpg`).
+/// Metadata for bundled ultra-photorealistic studio starter personas (`assets/personas/`).
+#[derive(Debug, Clone, Copy)]
+pub struct StarterPersona {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub filename: &'static str,
+}
+
+pub const STARTER_PERSONAS: [StarterPersona; 3] = [
+    StarterPersona { id: "nora", label: "Nora (Studio)", filename: "nora_studio.jpg" },
+    StarterPersona { id: "elena", label: "Elena (Research)", filename: "elena_studio.jpg" },
+    StarterPersona { id: "marcus", label: "Marcus (Tech Dir)", filename: "marcus_studio.jpg" },
+];
+
+/// Resolves all available bundled starter personas on disk.
+pub fn list_starter_personas() -> Vec<(StarterPersona, PathBuf)> {
+    let dirs = [
+        Path::new("assets/personas").to_path_buf(),
+        Path::new("app/assets/personas").to_path_buf(),
+        std::env::current_exe()
+            .ok()
+            .and_then(|e| e.parent().map(|p| p.join("assets/personas")))
+            .unwrap_or_default(),
+        std::env::current_exe()
+            .ok()
+            .and_then(|e| e.parent()?.parent()?.parent().map(|p| p.join("assets/personas")))
+            .unwrap_or_default(),
+    ];
+    let mut out = Vec::new();
+    for sp in STARTER_PERSONAS {
+        if let Some(found) = dirs.iter().map(|d| d.join(sp.filename)).find(|p| p.exists()) {
+            out.push((sp, found));
+        }
+    }
+    out
+}
+
+/// Finds the default studio portrait image, preferring `assets/personas/nora_studio.jpg`
+/// and falling back to `assets/samples/sample_portrait.jpg`.
 pub fn find_sample_portrait() -> Option<PathBuf> {
+    if let Some((_, first)) = list_starter_personas().into_iter().next() {
+        return Some(first);
+    }
     let candidates = [
         Path::new("assets/samples/sample_portrait.jpg").to_path_buf(),
         Path::new("app/assets/samples/sample_portrait.jpg").to_path_buf(),
@@ -571,7 +612,8 @@ pub enum DaemonEvent {
 pub struct LivePortraitDaemon {
     child: Child,
     stdin: ChildStdin,
-    shm_file: Option<ScopedTempFile>,
+    shm_slots: [Option<ScopedTempFile>; 2],
+    shm_toggle: usize,
     pub rx: Receiver<DaemonEvent>,
     pub ready: bool,
     pub device: String,
@@ -581,6 +623,7 @@ pub struct LivePortraitDaemon {
     pub last_infer_ms: f32,
     pub in_flight: bool,
     pub source_loaded: Option<PathBuf>,
+    last_shm_slot: Arc<std::sync::atomic::AtomicU8>,
 }
 
 impl LivePortraitDaemon {
@@ -588,8 +631,14 @@ impl LivePortraitDaemon {
         let script = find_driver_script()
             .ok_or_else(|| "scripts/liveportrait_driver.py not found".to_string())?;
         let py = find_python_exe();
-        let shm_file = ScopedTempFile::create_with_bytes("lp_shm", "rgba", &[]).ok();
-        let shm_path_bg = shm_file.as_ref().map(|f| f.path().to_path_buf());
+        let shm_a = ScopedTempFile::create_with_bytes("lp_shm_a", "rgba", &[]).ok();
+        let shm_b = ScopedTempFile::create_with_bytes("lp_shm_b", "rgba", &[]).ok();
+        let shm_paths_bg = [
+            shm_a.as_ref().map(|f| f.path().to_path_buf()),
+            shm_b.as_ref().map(|f| f.path().to_path_buf()),
+        ];
+        let last_shm_slot = Arc::new(AtomicU8::new(0));
+        let last_shm_bg = Arc::clone(&last_shm_slot);
 
         let mut cmd = Command::new(&py);
         cmd.arg(&script)
@@ -689,7 +738,7 @@ impl LivePortraitDaemon {
                     .and_then(Value::as_f64)
                     .unwrap_or(0.0) as f32;
                 if v.get("shm").and_then(Value::as_bool) == Some(true)
-                    && let Some(sp) = &shm_path_bg
+                    && let Some(sp) = shm_paths_bg[last_shm_bg.load(Ordering::Acquire) as usize & 1].as_ref()
                     && let (Some(w), Some(h)) = (
                         v.get("width").and_then(Value::as_u64),
                         v.get("height").and_then(Value::as_u64),
@@ -760,7 +809,8 @@ impl LivePortraitDaemon {
         Ok(Self {
             child,
             stdin,
-            shm_file,
+            shm_slots: [shm_a, shm_b],
+            shm_toggle: 0,
             rx,
             ready: false,
             device: String::new(),
@@ -770,6 +820,7 @@ impl LivePortraitDaemon {
             last_infer_ms: 0.0,
             in_flight: false,
             source_loaded: None,
+            last_shm_slot,
         })
     }
 
@@ -790,11 +841,13 @@ impl LivePortraitDaemon {
         if let Some(obj) = msg.as_object_mut() {
             obj.insert("cmd".to_string(), Value::String("frame".to_string()));
             obj.insert("fast_preview".to_string(), Value::Bool(fast_preview));
-            if let Some(sf) = &self.shm_file {
+            if let Some(sf) = &self.shm_slots[self.shm_toggle & 1] {
+                self.last_shm_slot.store((self.shm_toggle & 1) as u8, Ordering::Release);
                 obj.insert(
                     "shm_path".to_string(),
                     Value::String(sf.path().to_string_lossy().into_owned()),
                 );
+                self.shm_toggle ^= 1;
             }
         }
         writeln!(self.stdin, "{msg}").map_err(|e| format!("daemon write error: {e}"))?;

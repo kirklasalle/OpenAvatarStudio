@@ -38,6 +38,7 @@ pub struct CognitiveStepEffects {
 struct CognitiveStoreData {
     limits: StoreLimits,
     pending: Arc<Mutex<CognitiveStepEffects>>,
+    uks: Arc<Mutex<crate::uks::UksStore>>,
 }
 
 fn read_guest_bytes(caller: &mut Caller<'_, CognitiveStoreData>, ptr: i32, len: i32) -> Option<Vec<u8>> {
@@ -131,11 +132,13 @@ impl WasmCognitivePlugin {
         let limits = StoreLimitsBuilder::new()
             .memory_size(COGNITIVE_MAX_MEMORY_BYTES)
             .build();
+        let shared_uks = Arc::new(Mutex::new(crate::uks::UksStore::load_default()));
         let mut store = Store::new(
             engine,
             CognitiveStoreData {
                 limits,
                 pending: Arc::clone(&pending),
+                uks: shared_uks,
             },
         );
         store.limiter(|d| &mut d.limits);
@@ -201,6 +204,75 @@ impl WasmCognitivePlugin {
                         && eff.logs.len() < 16
                     {
                         eff.logs.push(msg);
+                    }
+                },
+            )
+            .map_err(|e| e.to_string())?;
+        // Optional sandboxed UKS hostcalls (zero-WASI, Law 6 secret-screened, token-capped).
+        linker
+            .func_wrap(
+                "oas_cognitive",
+                "oas_host_uks_query",
+                |mut caller: Caller<'_, CognitiveStoreData>,
+                 q_ptr: i32,
+                 q_len: i32,
+                 out_ptr: i32,
+                 out_cap: i32|
+                 -> i32 {
+                    if out_ptr < 0 || out_cap <= 0 {
+                        return 0;
+                    }
+                    let Some(q_bytes) = read_guest_bytes(&mut caller, q_ptr, q_len) else {
+                        return 0;
+                    };
+                    let Ok(query) = String::from_utf8(q_bytes) else {
+                        return 0;
+                    };
+                    let resp = if let Ok(uks) = caller.data().uks.lock() {
+                        let aug = uks.retrieve_turn_context(&query, crate::uks::MAX_PROMPT_TOKEN_BUDGET);
+                        serde_json::json!({
+                            "context": aug.context_block,
+                            "matched_things": aug.matched_things,
+                            "matched_episodes": aug.matched_episodes,
+                            "max_hops": aug.max_hops,
+                            "has_contradiction": aug.has_contradiction,
+                        })
+                        .to_string()
+                    } else {
+                        return 0;
+                    };
+                    let rb = resp.as_bytes();
+                    let write_len = rb.len().min(out_cap as usize).min(MAX_HOSTCALL_BYTES);
+                    let Some(mem) = caller.get_export("memory").and_then(|e| e.into_memory()) else {
+                        return 0;
+                    };
+                    if mem.write(&mut caller, out_ptr as usize, &rb[..write_len]).is_ok() {
+                        write_len as i32
+                    } else {
+                        0
+                    }
+                },
+            )
+            .map_err(|e| e.to_string())?;
+        linker
+            .func_wrap(
+                "oas_cognitive",
+                "oas_host_uks_assert",
+                |mut caller: Caller<'_, CognitiveStoreData>, ptr: i32, len: i32| -> i32 {
+                    let Some(bytes) = read_guest_bytes(&mut caller, ptr, len) else {
+                        return 0;
+                    };
+                    let Ok(mut thing) = serde_json::from_slice::<crate::uks::UksThing>(&bytes) else {
+                        return 0;
+                    };
+                    // Untrusted WASM plugins may only assert LlmHypothesis / SensoryTtl provenance.
+                    thing.provenance = crate::uks::EpistemicProvenance::LlmHypothesis;
+                    if let Ok(mut uks) = caller.data().uks.lock()
+                        && uks.add_thing(thing).is_ok()
+                    {
+                        1
+                    } else {
+                        0
                     }
                 },
             )

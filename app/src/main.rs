@@ -18,11 +18,13 @@ mod neural_lift;
 mod neural_video;
 mod pbr_textures;
 mod photo_to_avatar;
+mod photoreal_portrait;
 mod plugins;
 mod script_director;
 mod secrets;
 mod skeleton;
 mod ui;
+mod uks;
 mod vision;
 mod voice_io;
 mod vram_orchestrator;
@@ -449,6 +451,126 @@ fn main() -> ExitCode {
                     eprintln!("error: {e}");
                     return ExitCode::from(1);
                 }
+                return ExitCode::SUCCESS;
+            }
+            "--uks-status" => {
+                let want_json = args.iter().any(|a| a == "--json");
+                let store = uks::UksStore::load_default();
+                let stats = store.stats();
+                let rep = store.verify_ledger_integrity();
+                if want_json {
+                    let payload = serde_json::json!({
+                        "stats": stats,
+                        "ledger": rep,
+                    });
+                    match serde_json::to_string_pretty(&payload)
+                        .map_err(|e| e.to_string())
+                        .and_then(|s| write_stdout_line(&s))
+                    {
+                        Ok(()) => return ExitCode::SUCCESS,
+                        Err(e) => {
+                            eprintln!("error: {e}");
+                            return ExitCode::from(1);
+                        }
+                    }
+                } else {
+                    println!(
+                        "UKS Status: {} things | {} links | {} episodes | {} Law 9 blocks | {} MiB VRAM",
+                        stats.total_things,
+                        stats.total_relationships,
+                        stats.total_episodes,
+                        stats.total_ledger_blocks,
+                        stats.vram_mib
+                    );
+                    println!(
+                        "Law 9 Integrity: {} (v1={}, v2={}, hmac={})",
+                        if rep.valid { "VERIFIED" } else { "FAILED" },
+                        rep.v1_blocks,
+                        rep.v2_blocks,
+                        rep.hmac_protected
+                    );
+                    println!("Store path: {}", stats.store_path);
+                    return ExitCode::SUCCESS;
+                }
+            }
+            "--uks-query" => {
+                let Some(q) = args.get(2) else {
+                    eprintln!("error: --uks-query requires a query string");
+                    return ExitCode::from(2);
+                };
+                let store = uks::UksStore::load_default();
+                let aug = store.retrieve_turn_context(q, uks::MAX_PROMPT_TOKEN_BUDGET);
+                println!(
+                    "UKS Query '{}': {} thing(s), {} episode(s), hops={}, tokens~={}, HCEP={:?}",
+                    q,
+                    aug.matched_things,
+                    aug.matched_episodes,
+                    aug.max_hops,
+                    aug.estimated_tokens,
+                    aug.hcep_signals.focus_intent
+                );
+                if !aug.context_block.is_empty() {
+                    println!("{}", aug.context_block);
+                }
+                return ExitCode::SUCCESS;
+            }
+            "--portrait-test" => {
+                let Some(out_png) = args.get(2) else {
+                    eprintln!("error: --portrait-test requires an output PNG path [--persona nora|elena|marcus] [--talk]");
+                    return ExitCode::from(2);
+                };
+                let persona_id = args
+                    .iter()
+                    .position(|a| a == "--persona")
+                    .and_then(|i| args.get(i + 1))
+                    .map(|s| s.to_ascii_lowercase())
+                    .unwrap_or_else(|| "nora".to_string());
+                let talk = args.iter().any(|a| a == "--talk");
+                let blink = args.iter().any(|a| a == "--blink");
+                let personas = neural_video::list_starter_personas();
+                let Some((_, img_path)) = personas
+                    .iter()
+                    .find(|(sp, _)| sp.id == persona_id)
+                    .or_else(|| personas.first())
+                else {
+                    eprintln!("error: no starter personas found in assets/personas/");
+                    return ExitCode::from(1);
+                };
+                let mut rig = match photoreal_portrait::PhotorealPortraitRig::from_image_path(img_path) {
+                    Ok(r) => r,
+                    Err(e) => {
+                        eprintln!("error: {e}");
+                        return ExitCode::from(1);
+                    }
+                };
+                let params = neural_video::NeuralFrameParams {
+                    pitch_deg: if talk { 3.0 } else { 0.0 },
+                    yaw_deg: if talk { 6.5 } else { 0.0 },
+                    roll_deg: if talk { 2.0 } else { 0.0 },
+                    jaw_open: if talk { 0.62 } else { 0.0 },
+                    smile: if talk { 0.42 } else { 0.0 },
+                    lip_round: 0.0,
+                    lip_wide: if talk { 0.35 } else { 0.0 },
+                    brow_raise: if talk { 0.35 } else { 0.0 },
+                    brow_furrow: 0.0,
+                    blink_left: if blink { 0.96 } else { 0.0 },
+                    blink_right: if blink { 0.96 } else { 0.0 },
+                    gaze_x: if talk { 0.25 } else { 0.0 },
+                    gaze_y: 0.0,
+                    breath: if talk { 0.6 } else { 0.0 },
+                };
+                let t0 = std::time::Instant::now();
+                let (w, h, rgba) = rig.synthesize_frame_rgba(&params, None);
+                let ms = t0.elapsed().as_secs_f32() * 1000.0;
+                let Some(buf) = image::RgbaImage::from_raw(w, h, rgba) else {
+                    eprintln!("error: invalid RGBA frame dimensions");
+                    return ExitCode::from(1);
+                };
+                if let Err(e) = buf.save(out_png) {
+                    eprintln!("error: failed saving '{out_png}': {e}");
+                    return ExitCode::from(1);
+                }
+                println!("rendered 60 FPS PhotorealPortrait ({persona_id}, {w}x{h}, {ms:.2} ms) -> {out_png}");
                 return ExitCode::SUCCESS;
             }
             "--list-models" => {
@@ -1133,7 +1255,18 @@ fn main() -> ExitCode {
                 let splat_cloud = if use_splat {
                     let skin = generate_skin_pbr_textures(&preset.appearance, 1024, photo_tex.as_ref(), 1.0);
                     let eye = generate_eye_atlas_texture(preset.appearance.eye_rgb);
-                    Some(synthesize_gaussian_cloud(&pbr, Some(&skin.albedo), Some(&eye), 64_000))
+                    let rig3d = gaussian_splat::RiggedGaussianAvatar::bind_from_canonical_scene(
+                        &pbr,
+                        Some(&skin.albedo),
+                        Some(&eye),
+                        64_000,
+                    );
+                    Some(rig3d.deform_to_posed_scene(
+                        &pbr,
+                        weights.get(model::ArkBlendshape::JawOpen),
+                        weights.get(model::ArkBlendshape::MouthSmileLeft),
+                        weights.get(model::ArkBlendshape::BrowDownLeft),
+                    ))
                 } else {
                     None
                 };

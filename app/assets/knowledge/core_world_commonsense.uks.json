@@ -1,0 +1,378 @@
+{
+  "pack_id": "core_world_commonsense",
+  "version": "1.0.0",
+  "description": "Foundational world knowledge, human communication cues, biological gaze kinematics, and OpenAvatarStudio architecture pack (Liaison/BrainSim3 UKS compatible).",
+  "things": [
+    {
+      "id": "concept_entity",
+      "name": "Entity",
+      "concepts": ["root", "ontology"],
+      "properties": { "exists_in_world": true, "observable": true },
+      "provenance": "CuratedPack",
+      "importance": 0.9
+    },
+    {
+      "id": "concept_organism",
+      "name": "Organism",
+      "concepts": ["biology", "root"],
+      "properties": { "needs_energy": true, "adapts_to_environment": true, "mortality": true },
+      "provenance": "CuratedPack",
+      "importance": 0.8
+    },
+    {
+      "id": "concept_animal",
+      "name": "Animal",
+      "concepts": ["biology"],
+      "properties": { "has_nervous_system": true, "mobile": true },
+      "provenance": "CuratedPack",
+      "importance": 0.75
+    },
+    {
+      "id": "concept_mammal",
+      "name": "Mammal",
+      "concepts": ["biology"],
+      "properties": { "warm_blooded": true, "has_hair_or_fur": true },
+      "provenance": "CuratedPack",
+      "importance": 0.75
+    },
+    {
+      "id": "concept_human",
+      "name": "Human Being",
+      "concepts": ["biology", "social", "communication"],
+      "properties": {
+        "social": true,
+        "uses_language": true,
+        "reads_microexpressions": true,
+        "prefers_natural_turn_taking_ms": 300,
+        "emotionally_responsive": true
+      },
+      "provenance": "CuratedPack",
+      "importance": 0.95
+    },
+    {
+      "id": "concept_bird",
+      "name": "Bird",
+      "concepts": ["biology"],
+      "properties": { "has_feathers": true, "can_fly": true, "warm_blooded": true },
+      "provenance": "CuratedPack",
+      "importance": 0.7
+    },
+    {
+      "id": "concept_penguin",
+      "name": "Penguin",
+      "concepts": ["biology", "exception_demo"],
+      "properties": { "can_fly": false, "swims_well": true, "habitat": "Southern Hemisphere" },
+      "provenance": "CuratedPack",
+      "importance": 0.65
+    },
+    {
+      "id": "concept_active_listening",
+      "name": "Active Listening",
+      "concepts": ["communication", "psychology", "duplex"],
+      "properties": {
+        "nod_on_clause_boundary": true,
+        "mirror_subtle_warmth": true,
+        "avoid_interrupting_thinking_pauses": true,
+        "pre_speech_inhale_sec": 0.16
+      },
+      "provenance": "CuratedPack",
+      "importance": 0.92
+    },
+    {
+      "id": "concept_oculomotor",
+      "name": "Biological Oculomotor Kinematics",
+      "concepts": ["hcep", "gaze", "neuroscience"],
+      "properties": {
+        "saccade_velocity_deg_s": 400,
+        "vor_stabilization": true,
+        "microsaccade_drift": true,
+        "recall_aversion": "upward_lateral_0.25s",
+        "confidence_gaze": "direct_eye_contact"
+      },
+      "provenance": "CuratedPack",
+      "importance": 0.95
+    },
+    {
+      "id": "concept_hcep",
+      "name": "HCEP Biological Gaze Engine",
+      "concepts": ["plugin", "wasm", "hcep", "oculomotor"],
+      "properties": {
+        "plugin_id": "com.kirklasalle.hcep",
+        "sandbox": "wasmtime_no_wasi",
+        "role": "Biological saccades, blink coupling, lid follow & cognitive gaze aversion"
+      },
+      "provenance": "CuratedPack",
+      "importance": 0.96
+    },
+    {
+      "id": "concept_open_avatar_studio",
+      "name": "OpenAvatarStudio",
+      "concepts": ["platform", "avatar", "rust", "wgpu"],
+      "properties": {
+        "language": "Pure Rust (unsafe_code=forbid)",
+        "render_planes": "Photoreal Portrait / LivePortrait CUDA + Rigged 3DGS + 163-Bone CC0 PBR",
+        "local_first": true,
+        "vram_floor_gb": 4
+      },
+      "provenance": "CuratedPack",
+      "importance": 1.0
+    },
+    {
+      "id": "concept_3dgs",
+      "name": "Rigged 3D Gaussian Splatting",
+      "concepts": ["rendering", "3dgs", "photorealism"],
+      "properties": {
+        "anchored_to_mesh": true,
+        "target_fps": 60,
+        "vram_budget_mb": 1200,
+        "supports_3d_orbit": true
+      },
+      "provenance": "CuratedPack",
+      "importance": 0.88
+    },
+    {
+      "id": "concept_liveportrait",
+      "name": "LivePortrait Neural Video",
+      "concepts": ["rendering", "neural", "cuda"],
+      "properties": {
+        "weights_format": "safetensors",
+        "pascal_sm61_fast_path": "fp32",
+        "turing_plus_path": "fp16"
+      },
+      "provenance": "CuratedPack",
+      "importance": 0.88
+    },
+    {
+      "id": "concept_uks",
+      "name": "Unified Knowledge Store (UKS)",
+      "concepts": ["memory", "knowledge_graph", "neuro_symbolic"],
+      "properties": {
+        "vram_mb": 0,
+        "supports_inheritance": true,
+        "supports_exceptions": true,
+        "supports_ttl_decay": true,
+        "liaison_compatible": true,
+        "max_prompt_token_budget": 145
+      },
+      "provenance": "CuratedPack",
+      "importance": 0.98
+    },
+    {
+      "id": "concept_10_laws",
+      "name": "Kirk LaSalle's 10 Laws",
+      "concepts": ["governance", "laws", "safety"],
+      "properties": {
+        "law_1": "Human preservation and safety paramount",
+        "law_6": "Protect privacy & never store secrets unconsented",
+        "law_7": "Communicate truthfully and transparently",
+        "law_9": "Maintain auditable cryptographic reasoning ledger"
+      },
+      "provenance": "UserVerified",
+      "importance": 1.0
+    },
+    {
+      "id": "concept_law9_ledger",
+      "name": "Law 9 Cryptographic Governance Ledger",
+      "concepts": ["governance", "security", "audit"],
+      "properties": {
+        "hash_version": 2,
+        "algorithm": "Canonical JSON SHA-256 + HMAC-SHA256",
+        "genesis_hash": "GENESIS_BLOCK_KIRK_LASALLE_TEN_LAWS"
+      },
+      "provenance": "UserVerified",
+      "importance": 0.95
+    },
+    {
+      "id": "concept_kirk_lasalle",
+      "name": "Kirk LaSalle",
+      "concepts": ["creator", "human_author", "identity"],
+      "properties": {
+        "role": "Creator of OpenAvatarStudio, HCEP, Liaison & The 10 Laws",
+        "hardware_baseline": "GTX 1050 Ti 4GB VRAM / i5-4460 / 32GB RAM"
+      },
+      "provenance": "UserVerified",
+      "importance": 1.0
+    },
+    {
+      "id": "concept_full_duplex",
+      "name": "Full-Duplex Conversation",
+      "concepts": ["communication", "voice", "latency"],
+      "properties": {
+        "simultaneous_listen_and_speak": true,
+        "barge_in_target_ms": 30,
+        "fast_eot_ms": 330,
+        "thinking_pause_hold_ms": 810
+      },
+      "provenance": "CuratedPack",
+      "importance": 0.93
+    },
+    {
+      "id": "concept_time_seasons",
+      "name": "Earth Seasons & Time",
+      "concepts": ["physics", "world_knowledge", "calendar"],
+      "properties": {
+        "hours_per_day": 24,
+        "days_per_year": 365,
+        "cause_of_seasons": "23.4 degree axial tilt"
+      },
+      "provenance": "CuratedPack",
+      "importance": 0.7
+    },
+    {
+      "id": "concept_water",
+      "name": "Water (H2O)",
+      "concepts": ["physics", "chemistry", "world_knowledge"],
+      "properties": {
+        "freezing_point_c": 0,
+        "boiling_point_c": 100,
+        "essential_for_life": true
+      },
+      "provenance": "CuratedPack",
+      "importance": 0.7
+    },
+    {
+      "id": "concept_gravity",
+      "name": "Gravity",
+      "concepts": ["physics", "world_knowledge"],
+      "properties": {
+        "earth_surface_m_s2": 9.81,
+        "causes_objects_to_fall": true
+      },
+      "provenance": "CuratedPack",
+      "importance": 0.7
+    },
+    {
+      "id": "concept_fire",
+      "name": "Fire",
+      "concepts": ["physics", "safety", "world_knowledge"],
+      "properties": {
+        "needs_oxygen_fuel_heat": true,
+        "hazard": "Burns living tissue"
+      },
+      "provenance": "CuratedPack",
+      "importance": 0.72
+    },
+    {
+      "id": "concept_trust_rapport",
+      "name": "Trust & Conversational Rapport",
+      "concepts": ["psychology", "social", "communication"],
+      "properties": {
+        "built_by": "Consistent eye contact, honest memory, timely empathy",
+        "broken_by": "Hallucinating facts, interrupting mid-thought, blank stare"
+      },
+      "provenance": "CuratedPack",
+      "importance": 0.9
+    },
+    {
+      "id": "concept_socratic_method",
+      "name": "Socratic Inquiry",
+      "concepts": ["communication", "reasoning", "philosophy"],
+      "properties": {
+        "clarifies_contradictions": true,
+        "asks_thoughtful_questions": true
+      },
+      "provenance": "CuratedPack",
+      "importance": 0.85
+    },
+    {
+      "id": "concept_solar_system",
+      "name": "Solar System",
+      "concepts": ["astronomy", "world_knowledge"],
+      "properties": {
+        "central_star": "Sun",
+        "planet_count": 8
+      },
+      "provenance": "CuratedPack",
+      "importance": 0.65
+    },
+    {
+      "id": "concept_earth",
+      "name": "Earth",
+      "concepts": ["astronomy", "world_knowledge"],
+      "properties": {
+        "orbits": "Sun",
+        "has_liquid_water": true,
+        "supports_life": true
+      },
+      "provenance": "CuratedPack",
+      "importance": 0.7
+    },
+    {
+      "id": "concept_bodyparts3d",
+      "name": "BodyParts3D Anatomy Rig",
+      "concepts": ["anatomy", "xray", "oas"],
+      "properties": {
+        "bones": 220,
+        "head_meshes": 7,
+        "license": "CC BY-SA 2.1 JP"
+      },
+      "provenance": "CuratedPack",
+      "importance": 0.8
+    },
+    {
+      "id": "concept_persona_nora",
+      "name": "Nora (Studio Persona)",
+      "concepts": ["persona", "starter"],
+      "properties": {
+        "style": "Warm, articulate, attentive studio conversationalist",
+        "portrait": "nora_studio.jpg"
+      },
+      "provenance": "CuratedPack",
+      "importance": 0.85
+    },
+    {
+      "id": "concept_persona_elena",
+      "name": "Elena (Research Partner)",
+      "concepts": ["persona", "starter"],
+      "properties": {
+        "style": "Calm, analytical, Socratic research partner",
+        "portrait": "elena_studio.jpg"
+      },
+      "provenance": "CuratedPack",
+      "importance": 0.85
+    },
+    {
+      "id": "concept_persona_marcus",
+      "name": "Marcus (Technical Director)",
+      "concepts": ["persona", "starter"],
+      "properties": {
+        "style": "Clear, pragmatic systems architect & collaborator",
+        "portrait": "marcus_studio.jpg"
+      },
+      "provenance": "CuratedPack",
+      "importance": 0.85
+    }
+  ],
+  "relationships": [
+    { "source_id": "concept_organism", "relation_type": "IS_A", "target_id": "concept_entity", "strength": 1.0 },
+    { "source_id": "concept_animal", "relation_type": "IS_A", "target_id": "concept_organism", "strength": 1.0 },
+    { "source_id": "concept_mammal", "relation_type": "IS_A", "target_id": "concept_animal", "strength": 1.0 },
+    { "source_id": "concept_human", "relation_type": "IS_A", "target_id": "concept_mammal", "strength": 1.0 },
+    { "source_id": "concept_bird", "relation_type": "IS_A", "target_id": "concept_animal", "strength": 1.0 },
+    { "source_id": "concept_penguin", "relation_type": "IS_A", "target_id": "concept_bird", "strength": 1.0, "is_exception": true },
+    { "source_id": "concept_human", "relation_type": "PRACTICES", "target_id": "concept_active_listening", "strength": 0.9 },
+    { "source_id": "concept_active_listening", "relation_type": "BUILDS", "target_id": "concept_trust_rapport", "strength": 0.95 },
+    { "source_id": "concept_active_listening", "relation_type": "USES", "target_id": "concept_full_duplex", "strength": 0.92 },
+    { "source_id": "concept_hcep", "relation_type": "IMPLEMENTS", "target_id": "concept_oculomotor", "strength": 0.98 },
+    { "source_id": "concept_uks", "relation_type": "DRIVES", "target_id": "concept_hcep", "strength": 0.92 },
+    { "source_id": "concept_open_avatar_studio", "relation_type": "INTEGRATES", "target_id": "concept_hcep", "strength": 0.95 },
+    { "source_id": "concept_open_avatar_studio", "relation_type": "INTEGRATES", "target_id": "concept_uks", "strength": 0.95 },
+    { "source_id": "concept_open_avatar_studio", "relation_type": "USES", "target_id": "concept_3dgs", "strength": 0.9 },
+    { "source_id": "concept_open_avatar_studio", "relation_type": "USES", "target_id": "concept_liveportrait", "strength": 0.9 },
+    { "source_id": "concept_open_avatar_studio", "relation_type": "USES", "target_id": "concept_bodyparts3d", "strength": 0.85 },
+    { "source_id": "concept_open_avatar_studio", "relation_type": "ENFORCES", "target_id": "concept_10_laws", "strength": 1.0 },
+    { "source_id": "concept_10_laws", "relation_type": "MANDATES", "target_id": "concept_law9_ledger", "strength": 1.0 },
+    { "source_id": "concept_uks", "relation_type": "ANCHORS", "target_id": "concept_law9_ledger", "strength": 0.95 },
+    { "source_id": "concept_kirk_lasalle", "relation_type": "CREATED", "target_id": "concept_open_avatar_studio", "strength": 1.0 },
+    { "source_id": "concept_kirk_lasalle", "relation_type": "AUTHORED", "target_id": "concept_10_laws", "strength": 1.0 },
+    { "source_id": "concept_kirk_lasalle", "relation_type": "CREATED", "target_id": "concept_hcep", "strength": 1.0 },
+    { "source_id": "concept_socratic_method", "relation_type": "COMPLEMENTS", "target_id": "concept_active_listening", "strength": 0.88 },
+    { "source_id": "concept_earth", "relation_type": "PART_OF", "target_id": "concept_solar_system", "strength": 1.0 },
+    { "source_id": "concept_earth", "relation_type": "HAS_A", "target_id": "concept_water", "strength": 0.95 },
+    { "source_id": "concept_earth", "relation_type": "HAS_A", "target_id": "concept_gravity", "strength": 1.0 },
+    { "source_id": "concept_earth", "relation_type": "EXHIBITS", "target_id": "concept_time_seasons", "strength": 0.95 },
+    { "source_id": "concept_persona_nora", "relation_type": "IS_A", "target_id": "concept_human", "strength": 0.85 },
+    { "source_id": "concept_persona_elena", "relation_type": "IS_A", "target_id": "concept_human", "strength": 0.85 },
+    { "source_id": "concept_persona_marcus", "relation_type": "IS_A", "target_id": "concept_human", "strength": 0.85 }
+  ]
+}
